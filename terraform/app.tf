@@ -1,12 +1,30 @@
-
-
 resource "aws_s3_bucket" "app" {
   bucket = var.app_sources_bucket
 }
 
-resource "aws_s3_bucket_acl" "acl" {
+# LZA enforces bucket-owner ownership (ACLs disabled), so no aws_s3_bucket_acl
+resource "aws_s3_bucket_ownership_controls" "app" {
   bucket = aws_s3_bucket.app.id
-  acl    = "private"
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "app" {
+  bucket                  = aws_s3_bucket.app.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "app" {
+  bucket = aws_s3_bucket.app.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
 }
 
 resource "aws_s3_bucket_versioning" "versioning" {
@@ -16,27 +34,57 @@ resource "aws_s3_bucket_versioning" "versioning" {
   }
 }
 
+data "aws_iam_policy_document" "app_bucket" {
+  statement {
+    sid       = "AllowCloudFrontRead"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.app.arn}/*"]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudfront.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceArn"
+      values   = [aws_cloudfront_distribution.app.arn]
+    }
+  }
+
+  statement {
+    sid       = "AllowCloudFrontList"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.app.arn]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudfront.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceArn"
+      values   = [aws_cloudfront_distribution.app.arn]
+    }
+  }
+
+  statement {
+    sid       = "DenyInsecureTransport"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.app.arn, "${aws_s3_bucket.app.arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
 resource "aws_s3_bucket_policy" "app" {
   bucket = aws_s3_bucket.app.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect   = "Allow"
-        Action   = "s3:GetObject"
-        Resource = "${aws_s3_bucket.app.arn}/*"
-        Principal = {
-          AWS = aws_cloudfront_origin_access_identity.app.iam_arn
-        }
-      },
-      {
-        Effect   = "Allow"
-        Action   = "s3:ListBucket"
-        Resource = aws_s3_bucket.app.arn
-        Principal = {
-          AWS = aws_cloudfront_origin_access_identity.app.iam_arn
-        }
-      }
-    ]
-  })
+  policy = data.aws_iam_policy_document.app_bucket.json
+
+  depends_on = [aws_s3_bucket_public_access_block.app]
 }

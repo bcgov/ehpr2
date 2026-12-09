@@ -29,8 +29,8 @@ LOCAL_API_CONTAINER_NAME = $(PROJECT)_api
 # AWS Environments variables
 export AWS_REGION ?= ca-central-1
 NAMESPACE = $(PROJECT)-$(ENV_NAME)
-APP_SRC_BUCKET = $(NAMESPACE)-app-dist
-API_SRC_BUCKET = $(NAMESPACE)-api
+APP_SRC_BUCKET = $(NAMESPACE)-app-dist-$(LZA_PROJECT)
+API_SRC_BUCKET = $(NAMESPACE)-api-$(LZA_PROJECT)
 
 # Terraform variables
 TERRAFORM_DIR = terraform
@@ -83,14 +83,15 @@ endef
 export TFVARS_DATA
 
 # Terraform cloud backend config variables
-# LZ2 
-LZ2_PROJECT = bcbwlp
+# LZA 
+LZA_PROJECT = a6ec23
 
 # Terraform Cloud backend config variables
 define TF_BACKEND_CFG
-bucket = "terraform-remote-state-$(LZ2_PROJECT)-$(ENV_NAME)"
+bucket = "terraform-remote-state-$(LZA_PROJECT)-$(ENV_NAME)"
 key = ".terraform/terraform.tfstate"
-dynamodb_table ="terraform-remote-state-lock-$(LZ2_PROJECT)"
+region = "ca-central-1"
+use_lockfile = true
 endef
 export TF_BACKEND_CFG
 
@@ -329,7 +330,7 @@ migration-revert:
 
 # DB Tunneling
 open-db-tunnel:
-	# Needs exported credentials for a matching LZ2 space
+	# Needs exported credentials for a matching LZA space
 	@echo "Running for ENV_NAME=$(ENV_NAME)\n"
 	@echo "Host Instance Id: $(BASTION_INSTANCE_ID) | $(BASTION_INSTANCE_ID_DEV) | $(DOMAIN)\n"
 	@echo "DB HOST URL: $(DB_HOST)\n"

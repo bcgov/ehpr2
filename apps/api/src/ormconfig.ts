@@ -15,6 +15,8 @@ export const config: PostgresConnectionOptions = {
   username: process.env.POSTGRES_USERNAME,
   password: process.env.POSTGRES_PASSWORD,
   database: process.env.POSTGRES_DATABASE,
+  // Aurora PostgreSQL 15+ enforces SSL (rds.force_ssl); only the hosted Lambda connects to it
+  ssl: process.env.RUNTIME_ENV === 'hosted' ? { rejectUnauthorized: false } : false,
   entities: [join(__dirname, '**/*.entity.{ts,js}')],
   migrations: [join(__dirname, './migration/*.{ts,js}')],
   synchronize: false,

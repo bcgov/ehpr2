@@ -24,8 +24,12 @@ data "aws_acm_certificate" "domain" {
   statuses = ["ISSUED"]
 }
 
-resource "aws_cloudfront_origin_access_identity" "app" {
-  comment = local.app_name
+resource "aws_cloudfront_origin_access_control" "app" {
+  name                              = local.app_name
+  description                       = "OAC for ${local.app_name}"
+  origin_access_control_origin_type = "s3"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
 }
 
 
@@ -47,17 +51,20 @@ resource "aws_cloudfront_function" "request" {
 
 
 resource "aws_cloudfront_distribution" "app" {
-  comment = local.app_name
+  # LZA's Firewall Manager attaches its managed WAF web ACL after creation; do not detach it
+  lifecycle {
+    ignore_changes = [web_acl_id]
+  }
+
+  comment      = local.app_name
   http_version = "http2and3"
-  aliases = local.is_prod ?  ["ehpr.gov.bc.ca", "www.ehpr.gov.bc.ca"] : [var.domain]
+  aliases      = !local.has_domain ? [] : (local.is_prod ? ["ehpr.gov.bc.ca", "www.ehpr.gov.bc.ca"] : [var.domain])
 
   origin {
     domain_name = aws_s3_bucket.app.bucket_regional_domain_name
     origin_id   = local.s3_origin_id
 
-    s3_origin_config {
-      origin_access_identity = aws_cloudfront_origin_access_identity.app.cloudfront_access_identity_path
-    }
+    origin_access_control_id = aws_cloudfront_origin_access_control.app.id
   }
 
   origin {
