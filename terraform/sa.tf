@@ -14,29 +14,21 @@ data "aws_iam_policy_document" "service_account" {
       "s3:PutObjectAcl"
     ]
     resources = [
-      "arn:aws:s3:::ehpr-*",
+      aws_s3_bucket.app.arn,
+      "${aws_s3_bucket.app.arn}/*",
+      aws_s3_bucket.api.arn,
+      "${aws_s3_bucket.api.arn}/*",
     ]
   }
   statement {
     sid    = "AllowCFInvalidationAccess"
     effect = "Allow"
     actions = [
-      "cloudfront:ListInvalidations",
-      "cloudfront:ListDistributions",
-      "cloudfront:GetInvalidation",
-      "cloudfront:GetDistributionConfig",
-      "cloudfront:GetDistribution",
       "cloudfront:CreateInvalidation",
-      "cloudfront:CreateCloudFrontOriginAccessIdentity",
-      "cloudfront:CreateCachePolicy",
-      "cloudfront:CreateDistributionWithTags",
-      "cloudfront:UpdateDistribution",
-      "cloudfront:UpdateCloudFrontOriginAccessIdentity",
-      "cloudfront:TagResource"
+      "cloudfront:GetInvalidation",
+      "cloudfront:ListInvalidations",
     ]
-    resources = [
-      "arn:aws:cloudfront:::distribution/*"
-    ]
+    resources = [aws_cloudfront_distribution.app.arn]
   }
   statement {
     sid    = "AllowLambdaInvokeDeploy"

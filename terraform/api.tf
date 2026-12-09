@@ -2,21 +2,59 @@
 resource "aws_s3_bucket" "api" {
   bucket = var.api_sources_bucket
 }
+
+resource "aws_s3_bucket_public_access_block" "api" {
+  bucket                  = aws_s3_bucket.api.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "api" {
+  bucket = aws_s3_bucket.api.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+# Placeholder package so the function can be created before CI uploads the real build.
+# CI replaces the code with `aws lambda update-function-code`; Terraform ignores code changes.
+data "archive_file" "empty_lambda" {
+  type        = "zip"
+  output_path = "${path.module}/.terraform/empty_lambda.zip"
+
+  source {
+    filename = "api/src/lambda.js"
+    content  = "exports.handler = async () => ({ statusCode: 503, body: 'API not deployed yet' });\n"
+  }
+}
+
 resource "aws_s3_object" "api_lambda" {
   bucket = aws_s3_bucket.api.bucket
   key    = "api-lambda-s3"
-  source = "./build/empty_lambda.zip"
+  source = data.archive_file.empty_lambda.output_path
+  etag   = data.archive_file.empty_lambda.output_md5
+
+  depends_on = [aws_s3_bucket_server_side_encryption_configuration.api]
+
+  # CI overwrites this object with the real build
+  lifecycle {
+    ignore_changes = [source, etag, source_hash]
+  }
 }
 
 resource "aws_lambda_function" "api" {
-  description      = "API for ${local.namespace}"
-  function_name    = local.api_name
-  role             = aws_iam_role.lambda.arn
-  runtime          = "nodejs22.x"
+  description   = "API for ${local.namespace}"
+  function_name = local.api_name
+  role          = aws_iam_role.lambda.arn
+  runtime       = "nodejs22.x"
 
-  handler          = "api/src/lambda.handler"
-  memory_size      = var.function_memory_mb
-  timeout          = 30
+  handler     = "api/src/lambda.handler"
+  memory_size = var.function_memory_mb
+  timeout     = 30
 
   source_code_hash = aws_s3_object.api_lambda.etag
   s3_bucket        = aws_s3_bucket.api.bucket
@@ -33,6 +71,8 @@ resource "aws_lambda_function" "api" {
       # updates these based on some ruleset managed elsewhere.
       filename,
       source_code_hash,
+      s3_key,
+      s3_object_version,
     ]
   }
   environment {
@@ -101,7 +141,9 @@ resource "aws_cloudwatch_log_group" "api_gateway" {
 
   lifecycle {
     ignore_changes = [
-      retention_in_days
+      retention_in_days,
+      # LZA enforces KMS encryption on log groups after creation
+      kms_key_id,
     ]
   }
 }

@@ -23,8 +23,8 @@ jobs:
     environment:
       name: dev
     env:
-      CLOUDFRONT_ID: '${{ secrets.CLOUDFRONT_ID }}'
-      AWS_ACCOUNT_ID: '${{ secrets.AWS_ACCOUNT_ID }}'
+      CLOUDFRONT_ID: '${{ secrets.CLOUDFRONT_ID_LZA }}'
+      AWS_ACCOUNT_ID: '${{ secrets.AWS_ACCOUNT_ID_LZA }}'
     steps:
       - name: Git clone the repository
         uses: actions/checkout@v4
@@ -46,7 +46,7 @@ jobs:
       - name: configure aws credentials
         uses: aws-actions/configure-aws-credentials@v3
         with:
-          role-to-assume: ${{ secrets.AWS_SA_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_SA_ROLE_ARN_LZA }}
           aws-region: ca-central-1
 
       - name: Print Environment
