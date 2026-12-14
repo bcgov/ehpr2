@@ -75,12 +75,17 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 - **What:** New `permissions_boundary_arn` (string, default `null`).
 - **Why:** Some LZA accounts require a boundary on any role created by workloads; it is optional so nothing changes when it is unset.
 
+#### `bastion.tf` (new): database access host (dev only)
+- **What:** A `t3.nano` Amazon Linux 2023 instance (AMI from the public SSM parameter, `ignore_changes = [ami]`) in the first sorted App subnet, created only when `target_env == "dev"`. It has an IAM role with `AmazonSSMManagedInstanceCore`, an instance profile, IMDSv2 required, and an encrypted gp3 root volume. Its own security group has no inbound rules and allows HTTPS outbound only (for the SSM endpoints). It also carries the LZA `App` security group. Outputs `bastion_instance_id`.
+- **Why:** Aurora is in the private Data subnets, so developers (for example with DBeaver) need a way in. Using SSM Session Manager port forwarding means no open ports, no SSH keys and no key rotation, and access is controlled by IAM and logged. Reusing the `App` security group, which already reaches the `Data` group on 5432 for the API Lambda, avoids editing an LZA-managed security group. A `make db-tunnel` target uses it. See section 10.
+
 #### `ci-role/` (new)
-- **What:** A separate Terraform root defining the GitHub OIDC deploy role `ehpr-<env>-github-deploy`, its trust policy (repo and environment condition), its inline `deploy` permissions, and `import` blocks for the manually created dev role.
+- **What:** A separate Terraform root defining the GitHub OIDC deploy role `ehpr-<env>-github-deploy`, its trust policy (repo and environment condition), its inline `deploy` permissions, and `import` blocks for the manually created dev role. It also grants the EC2 (instances and security groups) and IAM instance-profile permissions needed to manage `bastion.tf`; the EC2 actions are on `*` and could be tightened.
 - **Why:** The pipeline needs a role to assume before it can run Terraform. That role cannot be created by the same pipeline, so it is managed separately and applied by an administrator. Keeping it as code makes permission changes reviewable. See section 5.
 
 ### 2.2 Makefile and workflows
 
+- **`db-tunnel` target:** `make db-tunnel DB_ENDPOINT=<aurora endpoint>` starts an SSM port-forwarding session to the bastion and exposes the database on `localhost:5454`. The older `open-db-tunnel` (SSH over SSM) is kept.
 - **Project code (`LZ2_PROJECT=bcbwlp` to `LZA_PROJECT=a6ec23`):** It builds the state bucket name `terraform-remote-state-a6ec23-<env>`, so it must match the new account.
 - **Bucket suffix:** `APP_SRC_BUCKET` and `API_SRC_BUCKET` end in `-a6ec23`. S3 bucket names are global across all AWS accounts, and the original names were taken (`BucketAlreadyExists`), so the project code makes them unique. Terraform and the deploy targets read the same variables, so they stay in sync.
 - **Backend config:** `region = "ca-central-1"` is now required by the backend, and `use_lockfile = true` replaces `dynamodb_table`, which is deprecated and needs an extra DynamoDB table.
@@ -181,6 +186,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 - A real form submission (and therefore migrations on a fresh DB) is untested.
 - `test` and `prod` roles and `_LZA` secrets still have to be created.
 - The Aurora master password comes from SSM and is therefore stored in Terraform state; keep the state bucket private.
+- The bastion only exists in dev; `test` and `prod` have no database access host yet. After pulling this change, re-apply `terraform/ci-role` so the pipeline can manage it.
 - The `deploy-api` target hardcodes the function name `ehpr-$(ENV_NAME)-api`.
 
 ## 9. Troubleshooting
