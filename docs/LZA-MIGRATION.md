@@ -77,7 +77,7 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 
 #### `bastion.tf` (new): database access host (dev only)
 - **What:** A `t3.nano` Amazon Linux 2023 instance (AMI from the public SSM parameter, `ignore_changes = [ami]`) in the first sorted App subnet, created only when `target_env == "dev"`. It has an IAM role with `AmazonSSMManagedInstanceCore`, an instance profile, IMDSv2 required, and an encrypted gp3 root volume. Its own security group has no inbound rules and allows HTTPS outbound only (for the SSM endpoints). It also carries the LZA `App` security group. Outputs `bastion_instance_id`.
-- **Why:** Aurora is in the private Data subnets, so developers (for example with DBeaver) need a way in. Using SSM Session Manager port forwarding means no open ports, no SSH keys and no key rotation, and access is controlled by IAM and logged. Reusing the `App` security group, which already reaches the `Data` group on 5432 for the API Lambda, avoids editing an LZA-managed security group. A `make db-tunnel` target uses it. See section 10.
+- **Why:** Aurora is in the private Data subnets, so developers (for example with DBeaver) need a way in. Using SSM Session Manager port forwarding means no open ports, no SSH keys and no key rotation, and access is controlled by IAM and logged. Reusing the `App` security group, which already reaches the `Data` group on 5432 for the API Lambda, avoids editing an LZA-managed security group. A `make db-tunnel` target uses it. See section 10. **Status:** the instance registers with SSM (`Online`) but sessions and commands do not arrive, so the tunnel does not work yet (see the finding in section 10).
 
 #### `ci-role/` (new)
 - **What:** A separate Terraform root defining the GitHub OIDC deploy role `ehpr-<env>-github-deploy`, its trust policy (repo and environment condition), its inline `deploy` permissions, and `import` blocks for the manually created dev role. It also grants the EC2 (instances and security groups) and IAM instance-profile permissions needed to manage `bastion.tf`; the EC2 actions are on `*` and could be tightened.
@@ -186,6 +186,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 - A real form submission (and therefore migrations on a fresh DB) is untested.
 - `test` and `prod` roles and `_LZA` secrets still have to be created.
 - The Aurora master password comes from SSM and is therefore stored in Terraform state; keep the state bucket private.
+- **The bastion tunnel does not work yet.** SSM sessions and Run Command are blocked (section 10). Waiting for the platform team to allow `ssmmessages`/`ec2messages` through the central egress or provide a database access pattern.
 - The bastion only exists in dev; `test` and `prod` have no database access host yet. After pulling this change, re-apply `terraform/ci-role` so the pipeline can manage it.
 - The `deploy-api` target hardcodes the function name `ehpr-$(ENV_NAME)-api`.
 
@@ -210,3 +211,16 @@ make db-tunnel DB_ENDPOINT=<aurora cluster endpoint>   # forwards localhost:5454
 ```
 
 Then connect DBeaver (PostgreSQL) to `localhost:5454` with the DB user and password, and `ssl=true`, `sslmode=require`. The role that applies this needs the EC2 and instance-profile permissions in `terraform/ci-role`; re-apply that config first.
+
+### Known issue: SSM sessions do not reach the bastion
+
+Findings from testing in dev (December 2026):
+
+- The bastion shows `Online` in SSM, but `aws ssm start-session` never opens the local port and `send-command` stays `Pending` / `Delayed`. The agent registers but its message channels (`ssmmessages`, `ec2messages`) do not work.
+- The App subnets route `0.0.0.0/0` through a Transit Gateway (central egress). The VPC only has S3 and DynamoDB gateway endpoints, no SSM interface endpoints. The channels are most likely blocked or not allowed by that path. This was not confirmed from the agent's own logs.
+- **Creating the SSM interface endpoints (`ssm`, `ssmmessages`, `ec2messages`) is not possible:** an organization service control policy explicitly denies `ec2:CreateVpcEndpoint` in this account, even for the admin SSO role. The endpoint code was removed.
+- `session-manager-plugin` must be installed locally (`sudo dpkg -i session-manager-plugin.deb`) for `make db-tunnel`; this is not the cause of the problem above.
+
+Needed from the platform team: allow `ssmmessages.ca-central-1.amazonaws.com` and `ec2messages.ca-central-1.amazonaws.com` (443) through the central egress for the Dev App subnets, or provide shared endpoints or an approved database-access pattern (bastion, VPN or similar). The database also needs TCP 5432 reachable from wherever developers connect.
+
+Until then, the connection steps above cannot be used.
