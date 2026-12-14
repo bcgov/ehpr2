@@ -1,0 +1,100 @@
+name: ZAP Scan
+
+# Scans the deployed CloudFront site of an environment with OWASP ZAP and opens
+# (or updates) a GitHub issue with the findings.
+#   - pull_request:     passive baseline scan of dev
+#   - workflow_run:     passive baseline scan of the environment that was just deployed
+#   - workflow_dispatch: choose the environment and the scan type
+#
+# Target URLs come from repository variables SCAN_URL_DEV, SCAN_URL_TEST and
+# SCAN_URL_PROD (Settings > Secrets and variables > Actions > Variables).
+# An environment without a URL is skipped.
+on:
+  pull_request:
+  workflow_run:
+    workflows:
+      - Deployment to aws dev environment
+      - Deployment to aws test environment
+      - Deployment to aws prod environment
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to scan
+        type: choice
+        options: [dev, test, prod]
+        default: dev
+      scan_type:
+        description: baseline is passive; full also runs active attacks (use with care on prod)
+        type: choice
+        options: [baseline, full]
+        default: baseline
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  scan:
+    # after a deploy, only scan when that deploy succeeded
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      URL_DEV: ${{ vars.SCAN_URL_DEV }}
+      URL_TEST: ${{ vars.SCAN_URL_TEST }}
+      URL_PROD: ${{ vars.SCAN_URL_PROD }}
+    steps:
+      - name: Resolve target
+        id: target
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_ENV: ${{ inputs.environment }}
+          INPUT_TYPE: ${{ inputs.scan_type }}
+          DEPLOY_NAME: ${{ github.event.workflow_run.name }}
+        run: |
+          case "$EVENT" in
+            workflow_dispatch) env_name="$INPUT_ENV"; scan_type="$INPUT_TYPE" ;;
+            workflow_run)
+              scan_type=baseline
+              case "$DEPLOY_NAME" in
+                *prod*) env_name=prod ;;
+                *test*) env_name=test ;;
+                *)      env_name=dev ;;
+              esac ;;
+            *) env_name=dev; scan_type=baseline ;;
+          esac
+          case "$env_name" in
+            prod) url="$URL_PROD" ;;
+            test) url="$URL_TEST" ;;
+            *)    url="$URL_DEV" ;;
+          esac
+          echo "env=$env_name" >> "$GITHUB_OUTPUT"
+          echo "scan_type=$scan_type" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          if [ -z "$url" ]; then
+            echo "::notice::No SCAN_URL_$(echo "$env_name" | tr a-z A-Z) variable is set; skipping the $env_name scan."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.target.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: ZAP baseline scan
+        if: steps.target.outputs.skip != 'true' && steps.target.outputs.scan_type == 'baseline'
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: ${{ steps.target.outputs.url }}
+          issue_title: ${{ steps.target.outputs.env }} - ZAP Baseline Report
+          rules_file_name: .zap/rules.tsv
+          cmd_options: '-I'
+
+      - name: ZAP full scan
+        if: steps.target.outputs.skip != 'true' && steps.target.outputs.scan_type == 'full'
+        uses: zaproxy/action-full-scan@v0.12.0
+        with:
+          target: ${{ steps.target.outputs.url }}
+          issue_title: ${{ steps.target.outputs.env }} - ZAP Full Scan Report
+          rules_file_name: .zap/rules.tsv
+          cmd_options: '-I'
