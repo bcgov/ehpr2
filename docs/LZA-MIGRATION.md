@@ -11,9 +11,9 @@ This document describes everything that changed on the `lza-migration` branch co
 
 ## 1. Architecture
 
-- **Web**: Next.js static export in S3, served by CloudFront (origin access control).
+- **Web**: Next.js static export in S3, served by CloudFront (origin access identity, as in the previous environment).
 - **API**: NestJS on Lambda (`api/src/lambda.handler`, Node 22) behind an HTTP API Gateway, in the LZA App subnets.
-- **Database**: Aurora PostgreSQL 17.9 in the LZA Data subnets. TypeORM runs migrations at Lambda start.
+- **Database**: Aurora PostgreSQL 15.17 (same as the previous environment) in the LZA Data subnets. TypeORM runs migrations at Lambda start.
 - **Email**: SES (only when a custom domain is set). **Auth**: external Keycloak.
 
 ## 2. Changes compared to `main`
@@ -35,14 +35,14 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
   - Removed the bucket ACL. Added `aws_s3_bucket_ownership_controls` set to `BucketOwnerEnforced`.
   - Added a public access block (all four settings on), default AES256 encryption, and versioning.
   - The bucket policy is now built from a policy document that allows `s3:GetObject` and `s3:ListBucket` only to the `cloudfront.amazonaws.com` service principal with `AWS:SourceArn` equal to this distribution's ARN, and denies any request not using TLS.
-- **Why:** LZA creates buckets with ACLs disabled, so the old ACL resource fails. The public access block and encryption are LZA guardrails, and doing them explicitly keeps Terraform's state aligned with what LZA enforces. Scoping access to one distribution means no one can read the bucket through another CloudFront distribution or directly. The TLS-deny rule is a common compliance control.
+- **Why:** LZA creates buckets with ACLs disabled, so the old ACL resource fails. The public access block and encryption are LZA guardrails, and doing them explicitly keeps Terraform's state aligned with what LZA enforces. The TLS-deny rule is a common compliance control.
 
-#### `cloudfront.tf`: origin access control and WAF
+#### `cloudfront.tf`: WAF and optional domain
 - **What:**
-  - New `aws_cloudfront_origin_access_control` (S3, SigV4, always sign) replaces the origin access identity; the S3 origin now uses `origin_access_control_id`.
+  - The origin access identity from `main` is kept (an origin access control was tried and reverted so this stays like for like with the previous environment).
   - Aliases and the ACM certificate lookup are conditional on `domain` being set (`count = local.has_domain ? 1 : 0`).
   - `lifecycle { ignore_changes = [web_acl_id] }`.
-- **Why:** Origin access control is the current AWS-recommended mechanism and is what the new bucket policy above expects (the OAI approach relies on ACL/OAI principals). Making the domain optional lets the stack deploy while the ACM certificate is still pending DNS validation. LZA's Firewall Manager automatically attaches its managed WAF web ACL to every distribution, which Terraform would otherwise see as drift and try to remove on every plan.
+- **Why:** Making the domain optional lets the stack deploy while the ACM certificate is still pending DNS validation. LZA's Firewall Manager automatically attaches its managed WAF web ACL to every distribution, which Terraform would otherwise see as drift and try to remove on every plan.
 
 #### `api.tf`: the API Lambda and gateway
 - **What:**
@@ -51,13 +51,9 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
   - The API Gateway log group ignores `retention_in_days` and `kms_key_id`.
 - **Why:** Terraform has to create a Lambda that needs a package, but real code is built and shipped by the pipeline (`make deploy-api`), so the placeholder lets a fresh account deploy infrastructure before any code exists. The ignore rules stop later `terraform apply` runs from reverting the real code back to the placeholder. LZA applies its own KMS key and retention to log groups after creation, so those attributes are ignored to avoid permanent drift.
 
-#### `iam.tf`: least-privilege Lambda role
-- **What:**
-  - The assume-role policy is limited with `aws:SourceAccount`; an optional `permissions_boundary` can be set through the new variable.
-  - Attached only `AWSLambdaVPCAccessExecutionRole` (VPC networking and CloudWatch logs) plus an inline `app` policy allowing `ses:SendEmail`, `ses:SendRawEmail` and `ses:SendBulkEmail`.
-  - SES permission is limited to the domain identity and configuration sets when a domain is set, otherwise it falls back to `*` (no identity exists yet).
-  - Removed the CloudWatch, SQS, S3 and SES `FullAccess` managed policies.
-- **Why:** The old role could do almost anything in the account. The API only logs, reaches the database over the VPC, and sends email, so it now has exactly that. The confused-deputy condition and boundary support match LZA/organization security requirements, and an SCP or boundary may be mandatory in some accounts.
+#### `iam.tf`: unchanged from `main`
+- **What:** The Lambda role and its six managed policies (`AWSLambdaVPCAccessExecutionRole`, `AWSLambdaRole`, `CloudWatchFullAccess`, `AmazonSQSFullAccess`, `AmazonS3FullAccess`, `AmazonSESFullAccess`) are identical to the previous environment.
+- **Why:** A least-privilege version was tried first (the code only uses SES), then reverted at the owner's request to keep the new account like for like. Tightening it later is a safe follow-up because the API only calls SES.
 
 #### `sa.tf`: CI service account policy
 - **What:** The policy used by the CI user/role is scoped to the actual app and API bucket ARNs, CloudFront invalidation on the distribution ARN, and `lambda:UpdateFunctionCode` and `lambda:InvokeFunction` on the API function ARN.
@@ -68,12 +64,12 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 - **Why:** SES identities require a real domain and DNS records. Without a domain (current dev state) they are skipped instead of failing the plan. Outbound email will not work until the domain is configured.
 
 #### `db.tf`: Aurora
-- **What:** `engine_version = "17.9"` on the cluster and `auto_minor_version_upgrade = false` on the instance. The subnet group name and the hardcoded availability zones are unchanged.
-- **Why:** Without a pinned version AWS can pick or move to a newer one, which makes the plan differ between runs and can upgrade a database unexpectedly. Minor upgrades are meant to be deliberate.
+- **What:** `engine_version = "15.17"` on the cluster (the version the previous environment ran) and `ignore_changes = [engine_version]` so RDS minor upgrades do not show as drift. `auto_minor_version_upgrade` is left at its default (on), as before. The subnet group name and the hardcoded availability zones are unchanged.
+- **Why:** Without a version Terraform now picks 17.x, which differs from the previous environment. Pinning the same major version keeps behaviour identical and makes the data restore a same-version restore. A cluster cannot be downgraded in place, so moving from 17.9 to 15.17 needed a replacement (`terraform apply -replace=aws_rds_cluster.pgsql -replace='aws_rds_cluster_instance.pgsql[0]'`, after turning deletion protection off and enabling skip-final-snapshot for that one run).
 
 #### `variable.tf`
 - **What:** New `permissions_boundary_arn` (string, default `null`).
-- **Why:** Some LZA accounts require a boundary on any role created by workloads; it is optional so nothing changes when it is unset.
+- **Why:** Optional permissions boundary applied to the bastion role (and the CI role in `ci-role`); nothing changes when it is unset.
 
 #### `bastion.tf` (new): database access host (dev only)
 - **What:** A `t3.nano` Amazon Linux 2023 instance (AMI from the public SSM parameter, `ignore_changes = [ami]`) in the first sorted App subnet, created only when `target_env == "dev"`. It has an IAM role with `AmazonSSMManagedInstanceCore`, an instance profile, IMDSv2 required, and an encrypted gp3 root volume. Its own security group has no inbound rules and allows HTTPS outbound only (for the SSM endpoints). It also carries the LZA `App` security group. Outputs `bastion_instance_id`.
@@ -224,3 +220,33 @@ Findings from testing in dev (December 2026):
 Needed from the platform team: allow `ssmmessages.ca-central-1.amazonaws.com` and `ec2messages.ca-central-1.amazonaws.com` (443) through the central egress for the Dev App subnets, or provide shared endpoints or an approved database-access pattern (bastion, VPN or similar). The database also needs TCP 5432 reachable from wherever developers connect.
 
 Until then, the connection steps above cannot be used.
+
+## 11. Parity with the previous (ASEA) environment
+
+The live dev environment in the old account (`208435673806`) was compared with the new LZA dev account.
+
+**Identical:** API Lambda (runtime, handler, memory, timeout, environment variable keys), HTTP API with `$default` stage, CloudFront (origins, four behaviors, cache policies, viewer functions, 404 page), the two S3 buckets and their versioning, the Aurora cluster (15.17, `db.t3.medium`, single instance, 3-day backups, window `09:00-11:00`, deletion protection), the Lambda role policies, the CloudFront origin access identity, and the App to Data security group ports (5432, 1433, 1521, 5439, 3306).
+
+**Intentional differences**
+
+| Difference | Reason |
+|---|---|
+| VPC, subnet and security group names and CIDRs | LZA naming and addressing. |
+| Bucket names end in `-a6ec23` | S3 names are global and the old ones are taken. |
+| S3 ownership controls, public access block, default encryption, TLS-only policy | LZA guardrails. Terraform declares them so state matches. |
+| CloudFront WAF, log retention (731 days) and log KMS key | Applied by LZA; Terraform ignores them. |
+| CloudFront alias and certificate, SES | Not created until `domain` is set (certificate pending validation). |
+| Dev bastion host and `ci-role` | New. The bastion's SSM channel is blocked (section 10). |
+
+**In the old account only (not migrated):** the `ehpr-dev-db-backup` cluster (14.22, not in the repo Terraform), SES verified test addresses, a leftover `ehpr-dev-cron` log group, and the SSM parameters `ches/*`, `export/passcode`, `mail_recipients` and `ses_ip`, which neither the Lambda nor Terraform read.
+
+## 12. Migrating data from the old database
+
+The new database starts empty apart from the schema TypeORM creates at Lambda start. The old dev database is a PostgreSQL 15 cluster, so a data-only dump restores into the same major version.
+
+```bash
+# dump (old account), data only; schema and migration history come from the new DB
+pg_dump -h <host> -p <port> -U <user> -d ehpr --data-only --no-owner --no-privileges -T migrations -Fc -f ehpr-data.dump
+```
+
+Dev contained 4 data tables (`health_authorities`, `user`, `mass_email_record`, `submission`), well under 1 MB. The dump holds personal information: keep it in a private directory, never commit it, stage it only in an encrypted bucket, and delete it afterwards. If `health_authorities` is already seeded by a migration, exclude or truncate it before restoring to avoid duplicate-key errors. The restore step is pending a network path into the new database (section 10).

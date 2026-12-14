@@ -24,12 +24,8 @@ data "aws_acm_certificate" "domain" {
   statuses = ["ISSUED"]
 }
 
-resource "aws_cloudfront_origin_access_control" "app" {
-  name                              = local.app_name
-  description                       = "OAC for ${local.app_name}"
-  origin_access_control_origin_type = "s3"
-  signing_behavior                  = "always"
-  signing_protocol                  = "sigv4"
+resource "aws_cloudfront_origin_access_identity" "app" {
+  comment = local.app_name
 }
 
 
@@ -64,7 +60,9 @@ resource "aws_cloudfront_distribution" "app" {
     domain_name = aws_s3_bucket.app.bucket_regional_domain_name
     origin_id   = local.s3_origin_id
 
-    origin_access_control_id = aws_cloudfront_origin_access_control.app.id
+    s3_origin_config {
+      origin_access_identity = aws_cloudfront_origin_access_identity.app.cloudfront_access_identity_path
+    }
   }
 
   origin {

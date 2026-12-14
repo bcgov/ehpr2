@@ -11,15 +11,12 @@ resource "aws_rds_cluster_instance" "pgsql" {
   instance_class     = var.target_env == "prod" ? "db.r5.large" : "db.t3.medium"
   engine             = aws_rds_cluster.pgsql.engine
   engine_version     = aws_rds_cluster.pgsql.engine_version
-
-  # Minor upgrades are deliberate: bump engine_version on the cluster, then apply
-  auto_minor_version_upgrade = false
 }
 
 resource "aws_rds_cluster" "pgsql" {
   cluster_identifier  = local.db_name
   engine              = "aurora-postgresql"
-  engine_version      = "17.9"
+  engine_version      = "15.17" # same major version as the previous (ASEA) environment
   availability_zones  = ["ca-central-1a", "ca-central-1b"]
   database_name       = replace(var.project_code, "-", "_")
   master_username     = var.db_username
@@ -37,7 +34,8 @@ resource "aws_rds_cluster" "pgsql" {
   lifecycle {
     # https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/rds_cluster#argument-reference
     ignore_changes = [
-      availability_zones
+      availability_zones,
+      engine_version, # minor upgrades are applied automatically by RDS
     ]
   }
 }
