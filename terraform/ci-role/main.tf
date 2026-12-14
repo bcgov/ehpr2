@@ -92,6 +92,27 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
+    sid = "Bastion"
+    actions = [
+      "ec2:RunInstances", "ec2:TerminateInstances", "ec2:StopInstances", "ec2:StartInstances",
+      "ec2:ModifyInstanceAttribute", "ec2:CreateTags", "ec2:DeleteTags",
+      "ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup",
+      "ec2:AuthorizeSecurityGroupEgress", "ec2:RevokeSecurityGroupEgress",
+      "ec2:ModifySecurityGroupRules",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "InstanceProfiles"
+    actions = [
+      "iam:CreateInstanceProfile", "iam:DeleteInstanceProfile", "iam:GetInstanceProfile",
+      "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile", "iam:TagInstanceProfile",
+    ]
+    resources = ["arn:aws:iam::${local.account_id}:instance-profile/ehpr-${var.environment}-*"]
+  }
+
+  statement {
     sid       = "ServiceLinkedRoles"
     actions   = ["iam:CreateServiceLinkedRole"]
     resources = ["*"]

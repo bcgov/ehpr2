@@ -328,7 +328,16 @@ migration-revert:
 
 # docker exec ehpr_api yarn typeorm migration:generate -n AddSubmissionEntity
 
-# DB Tunneling
+# DB tunnel through the Terraform-managed bastion (dev). No SSH keys: SSM port forwarding.
+# Usage: make db-tunnel DB_ENDPOINT=<aurora cluster endpoint>  -> localhost:5454
+db-tunnel:
+	@test -n "$(DB_ENDPOINT)" || (echo "DB_ENDPOINT is required"; exit 1)
+	aws ssm start-session --region $(AWS_REGION) \
+		--target $$(terraform -chdir=$(TERRAFORM_DIR) output -raw bastion_instance_id) \
+		--document-name AWS-StartPortForwardingSessionToRemoteHost \
+		--parameters '{"host":["$(DB_ENDPOINT)"],"portNumber":["5432"],"localPortNumber":["5454"]}'
+
+# DB Tunneling (legacy, SSH over SSM)
 open-db-tunnel:
 	# Needs exported credentials for a matching LZA space
 	@echo "Running for ENV_NAME=$(ENV_NAME)\n"

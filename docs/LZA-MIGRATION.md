@@ -193,3 +193,14 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 | `BucketAlreadyExists` | Bucket names are global; keep the `-a6ec23` suffix. |
 | API 500 `no pg_hba.conf entry ... no encryption` | Needs the SSL change in `ormconfig.ts`. |
 | Plan shows `web_acl_id` or `kms_key_id` drift | Expected; LZA manages them, the config ignores them. |
+
+## 10. Connect to the database (dev bastion)
+
+`terraform/bastion.tf` creates a `t3.nano` Amazon Linux 2023 instance in an App subnet, dev only. It has no inbound rules and no SSH keys; access is through SSM Session Manager. It carries the LZA `App` security group, which already reaches the `Data` group on 5432.
+
+```bash
+aws sso login --profile <profile> --use-device-code && export AWS_PROFILE=<profile>
+make db-tunnel DB_ENDPOINT=<aurora cluster endpoint>   # forwards localhost:5454
+```
+
+Then connect DBeaver (PostgreSQL) to `localhost:5454` with the DB user and password, and `ssl=true`, `sslmode=require`. The role that applies this needs the EC2 and instance-profile permissions in `terraform/ci-role`; re-apply that config first.
