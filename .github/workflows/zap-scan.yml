@@ -83,7 +83,7 @@ jobs:
 
       - name: ZAP baseline scan
         if: steps.target.outputs.skip != 'true' && steps.target.outputs.scan_type == 'baseline'
-        uses: zaproxy/action-baseline@v0.12.0
+        uses: zaproxy/action-baseline@v0.15.0
         with:
           target: ${{ steps.target.outputs.url }}
           issue_title: ${{ steps.target.outputs.env }} - ZAP Baseline Report
@@ -92,7 +92,7 @@ jobs:
 
       - name: ZAP full scan
         if: steps.target.outputs.skip != 'true' && steps.target.outputs.scan_type == 'full'
-        uses: zaproxy/action-full-scan@v0.12.0
+        uses: zaproxy/action-full-scan@v0.13.0
         with:
           target: ${{ steps.target.outputs.url }}
           issue_title: ${{ steps.target.outputs.env }} - ZAP Full Scan Report
