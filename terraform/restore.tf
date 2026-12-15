@@ -17,7 +17,7 @@ resource "aws_lambda_function" "restore" {
   timeout       = 300
 
   filename         = "${path.module}/restore-lambda/restore.zip"
-  source_code_hash = filebase64sha256("${path.module}/restore-lambda/restore.zip")
+  source_code_hash = var.enable_restore ? filebase64sha256("${path.module}/restore-lambda/restore.zip") : null
 
   vpc_config {
     security_group_ids = [data.aws_security_group.app.id]
