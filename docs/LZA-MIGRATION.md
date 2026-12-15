@@ -250,3 +250,29 @@ pg_dump -h <host> -p <port> -U <user> -d ehpr --data-only --no-owner --no-privil
 ```
 
 Dev contained 4 data tables (`health_authorities`, `user`, `mass_email_record`, `submission`), well under 1 MB. The dump holds personal information: keep it in a private directory, never commit it, stage it only in an encrypted bucket, and delete it afterwards. If `health_authorities` is already seeded by a migration, exclude or truncate it before restoring to avoid duplicate-key errors. The restore step is pending a network path into the new database (section 10).
+
+## 13. Security scanning (OWASP ZAP)
+
+`.github/workflows/zap-scan.yml` scans the deployed site of an environment with OWASP ZAP and opens or updates a GitHub issue with the findings (`<env> - ZAP Baseline Report` or `<env> - ZAP Full Scan Report`). It does not block merges.
+
+| Trigger | What runs |
+|---|---|
+| Pull request | Passive baseline scan of dev. |
+| After a deploy (`Deployment to aws dev/test/prod environment`) | Passive baseline scan of the environment that was deployed, only if the deploy succeeded. |
+| Manual (**Actions → ZAP Scan → Run workflow**) | You choose the environment (`dev`, `test`, `prod`) and the scan type: `baseline` (passive) or `full` (adds active attacks; use with care on prod). |
+
+**Target URLs** come from repository variables, so nothing is hardcoded in the workflow. Set them under *Settings → Secrets and variables → Actions → Variables*, or with the CLI:
+
+```bash
+gh variable set SCAN_URL_DEV  --body "https://<dev-cloudfront-domain>"
+gh variable set SCAN_URL_TEST --body "https://<test-cloudfront-domain>"
+gh variable set SCAN_URL_PROD --body "https://<prod-cloudfront-domain>"
+```
+
+An environment without a variable is skipped with a notice. For now the URLs are the CloudFront domains (`terraform output public_url`); switch the variables to the real domains once the certificates are validated.
+
+Notes:
+- The deploy-triggered scans use GitHub's `workflow_run` trigger, which only fires from the default branch, so they start after this work is merged to `main`. Pull request and manual runs work from the branch.
+- Ignored rules live in `.zap/rules.tsv`.
+- Older versions of the ZAP actions (v0.12.0) fail at the report artifact upload. The workflows use `action-baseline@v0.15.0` and `action-full-scan@v0.13.0`. The manual `pr-zap-prod.yml` workflow was bumped to the same full-scan version.
+- The dev baseline scan reported a vulnerable JS library, missing or permissive CSP directives (`unsafe-eval`, `unsafe-inline`) and missing cross-origin headers (COEP, COOP, CORP). These are tracked in the generated issue and have not been triaged.
