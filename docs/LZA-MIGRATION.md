@@ -239,7 +239,7 @@ Until then, the connection steps above cannot be used. For loading data in the m
 
 ## 11. Parity with the previous (ASEA) environment
 
-The live dev environment in the old account (`208435673806`) was compared with the new LZA dev account.
+The live dev environment in the old account was compared with the new LZA dev account.
 
 **Identical:** API Lambda (runtime, handler, memory, timeout, environment variable keys), HTTP API with `$default` stage, CloudFront (origins, four behaviors, cache policies, viewer functions, 404 page), the two S3 buckets and their versioning, the Aurora cluster (15.17, `db.t3.medium`, single instance, 3-day backups, window `09:00-11:00`, deletion protection), the Lambda role policies, the CloudFront origin access identity, and the App to Data security group ports (5432, 1433, 1521, 5439, 3306).
 
@@ -330,7 +330,7 @@ Login uses an external Keycloak and the web app reads three values at **build ti
 
 | Setting | Dev value (GitHub environment `dev`) |
 |---|---|
-| `KC_URL` | `https://common-logon-test.hlth.gov.bc.ca/auth` |
+| `KC_URL` | `https://<keycloak-host>/auth` (the `KC_URL` variable of the environment) |
 | `KC_REALM` | `moh_applications` |
 | `KC_CLIENT_ID` | `EHPR` |
 | `KC_REDIRECT_URI` | `https://dev.ehpr.gov.bc.ca/login` (custom domain) |
