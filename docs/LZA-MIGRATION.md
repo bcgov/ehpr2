@@ -34,7 +34,7 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 - **What:**
   - Removed the bucket ACL. Added `aws_s3_bucket_ownership_controls` set to `BucketOwnerEnforced`.
   - Added a public access block (all four settings on), default AES256 encryption, and versioning.
-  - The bucket policy is now built from a policy document that allows `s3:GetObject` and `s3:ListBucket` only to the `cloudfront.amazonaws.com` service principal with `AWS:SourceArn` equal to this distribution's ARN, and denies any request not using TLS.
+  - The bucket policy is now built from a policy document that allows `s3:GetObject` and `s3:ListBucket` only to the CloudFront origin access identity (the same mechanism as `main`), and denies any request not using TLS.
 - **Why:** LZA creates buckets with ACLs disabled, so the old ACL resource fails. The public access block and encryption are LZA guardrails, and doing them explicitly keeps Terraform's state aligned with what LZA enforces. The TLS-deny rule is a common compliance control.
 
 #### `cloudfront.tf`: WAF and optional domain
@@ -49,6 +49,7 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
   - API bucket gets a public access block and default encryption.
   - A placeholder zip is generated with `archive_file` (a minimal `api/src/lambda.js`) and uploaded as the initial Lambda package. The S3 object ignores changes to `source`, `etag` and `source_hash`, and the Lambda ignores `filename`, `source_code_hash`, `s3_key` and `s3_object_version`.
   - The API Gateway log group ignores `retention_in_days` and `kms_key_id`.
+  - The Lambda gets `DB_SSL = "verify"` (see 2.4) and reads its secrets from Secrets Manager (see 2.3).
 - **Why:** Terraform has to create a Lambda that needs a package, but real code is built and shipped by the pipeline (`make deploy-api`), so the placeholder lets a fresh account deploy infrastructure before any code exists. The ignore rules stop later `terraform apply` runs from reverting the real code back to the placeholder. LZA applies its own KMS key and retention to log groups after creation, so those attributes are ignored to avoid permanent drift.
 
 #### `iam.tf`: unchanged from `main`
@@ -64,7 +65,7 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 - **Why:** SES identities require a real domain and DNS records. Without a domain (current dev state) they are skipped instead of failing the plan. Outbound email will not work until the domain is configured.
 
 #### `db.tf`: Aurora
-- **What:** `engine_version = "15.17"` on the cluster (the version the previous environment ran) and `ignore_changes = [engine_version]` so RDS minor upgrades do not show as drift. `auto_minor_version_upgrade` is left at its default (on), as before. The subnet group name and the hardcoded availability zones are unchanged.
+- **What:** `engine_version = "15.17"` on the cluster (the version the previous environment ran), `deletion_protection = true`, and `ignore_changes = [availability_zones, engine_version]` so RDS minor upgrades and zone changes do not show as drift. `auto_minor_version_upgrade` is left at its default (on), as before. The subnet group name and the hardcoded availability zones are unchanged.
 - **Why:** Without a version Terraform now picks 17.x, which differs from the previous environment. Pinning the same major version keeps behaviour identical and makes the data restore a same-version restore. A cluster cannot be downgraded in place, so moving from 17.9 to 15.17 needed a replacement (`terraform apply -replace=aws_rds_cluster.pgsql -replace='aws_rds_cluster_instance.pgsql[0]'`, after turning deletion protection off and enabling skip-final-snapshot for that one run).
 
 #### `variable.tf`
@@ -75,8 +76,12 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 - **What:** A `t3.nano` Amazon Linux 2023 instance (AMI from the public SSM parameter, `ignore_changes = [ami]`) in the first sorted App subnet, created only when `target_env == "dev"`. It has an IAM role with `AmazonSSMManagedInstanceCore`, an instance profile, IMDSv2 required, and an encrypted gp3 root volume. Its own security group has no inbound rules and allows HTTPS outbound only (for the SSM endpoints). It also carries the LZA `App` security group. Outputs `bastion_instance_id`.
 - **Why:** Aurora is in the private Data subnets, so developers (for example with DBeaver) need a way in. Using SSM Session Manager port forwarding means no open ports, no SSH keys and no key rotation, and access is controlled by IAM and logged. Reusing the `App` security group, which already reaches the `Data` group on 5432 for the API Lambda, avoids editing an LZA-managed security group. A `make db-tunnel` target uses it. See section 10. **Status:** the instance registers with SSM (`Online`) but sessions and commands do not arrive, so the tunnel does not work yet (see the finding in section 10).
 
+#### `restore.tf` and `restore-lambda/` (new): one-off data restore
+- **What:** A Lambda `ehpr-<env>-restore` inside the VPC, created only with `-var enable_restore=true` (default `false`). `restore-lambda/` holds the handler, `package.json` and `build.sh`, which builds `restore.zip` (git-ignored) with the RDS CA bundle.
+- **Why:** The database has no network path from a laptop, so data is loaded from inside the VPC. See section 12.1. It is removed again after use.
+
 #### `ci-role/` (new)
-- **What:** A separate Terraform root defining the GitHub OIDC deploy role `ehpr-<env>-github-deploy`, its trust policy (repo and environment condition), its inline `deploy` permissions, and `import` blocks for the manually created dev role. It also grants the EC2 (instances and security groups) and IAM instance-profile permissions needed to manage `bastion.tf`; the EC2 actions are on `*` and could be tightened.
+- **What:** A separate Terraform root defining the GitHub OIDC deploy role `ehpr-<env>-github-deploy`, its trust policy (repo and environment condition), its inline `deploy` permissions, and `import` blocks for the manually created dev role. It also grants the EC2 (instances and security groups) and IAM instance-profile permissions needed to manage `bastion.tf` (the EC2 actions are on `*` and could be tightened), and `secretsmanager:GetSecretValue`/`DescribeSecret` on `secret:/*/<env>/*` so Terraform can read the secrets.
 - **Why:** The pipeline needs a role to assume before it can run Terraform. That role cannot be created by the same pipeline, so it is managed separately and applied by an administrator. Keeping it as code makes permission changes reviewable. See section 5.
 
 ### 2.2 Makefile and workflows
@@ -85,15 +90,16 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 - **Project code (`LZ2_PROJECT=bcbwlp` to `LZA_PROJECT=a6ec23`):** It builds the state bucket name `terraform-remote-state-a6ec23-<env>`, so it must match the new account.
 - **Bucket suffix:** `APP_SRC_BUCKET` and `API_SRC_BUCKET` end in `-a6ec23`. S3 bucket names are global across all AWS accounts, and the original names were taken (`BucketAlreadyExists`), so the project code makes them unique. Terraform and the deploy targets read the same variables, so they stay in sync.
 - **Backend config:** `region = "ca-central-1"` is now required by the backend, and `use_lockfile = true` replaces `dynamodb_table`, which is deprecated and needs an extra DynamoDB table.
+- **`.github/workflows/zap-scan.yml` (new):** OWASP ZAP scan of each environment (section 13). `pr-zap-prod.yml` only had its action version bumped.
 - **Workflows (`deploy-dev|test|prod.yml`, `pr-check-terraform.yml`):** Read `AWS_SA_ROLE_ARN_LZA`, `AWS_ACCOUNT_ID_LZA` and `CLOUDFRONT_ID_LZA`. New secrets with a suffix let the old account's secrets remain until cut-over, and nothing breaks if both exist. `tf-discard-run.yml` and `README.md` only carry the renamed project code and `LZA` wording.
 
-### 2.2a Secrets in Secrets Manager (`terraform/secrets.tf`)
+### 2.3 Secrets in Secrets Manager (`terraform/secrets.tf`)
 
 - **What:** the database password, Slack webhook URL and JWT secret are read with `aws_secretsmanager_secret_version` instead of `aws_ssm_parameter`, using the same names (`/ehpr/<env>/postgres/password`, `/slack/alerts_webhook_url`, `/jwt_secret`). The Keycloak settings and the update-confirmation flag stay in SSM because they are configuration. `terraform/ci-role` gained `ReadSecrets` (`secretsmanager:GetSecretValue`/`DescribeSecret` on `secret:/*/<env>/*`).
 - **Why:** Secrets Manager is the AWS store meant for credentials (access policies, audit, rotation support), while Parameter Store holds configuration. The app is unchanged because Terraform still injects the values as Lambda environment variables.
 - **Migrating:** the dev secrets were copied from the old SSM parameters; the SSM parameters for the three secrets are no longer read and can be deleted.
 
-### 2.3 API (`apps/api/src/ormconfig.ts`)
+### 2.4 API (`apps/api/src/ormconfig.ts`)
 
 - **What:** `ssl` is now driven by a `DB_SSL` environment variable: `off` (default, as on `main`), `require` (encrypted, certificate not verified) or `verify` (encrypted, certificate verified against the bundled RDS CA file `apps/api/src/database/certs/rds-global-bundle.pem`). `nest-cli.json` copies the bundle into `dist`, and `terraform/api.tf` sets `DB_SSL = "verify"` on the Lambda.
 - **Why:** Aurora PostgreSQL 17 enforced SSL and the Lambda failed with `no pg_hba.conf entry ... no encryption`. On the current 15.17 cluster `rds.force_ssl` is `0`, so SSL is optional, but the Lambda still encrypts and verifies the server so a parameter or version change cannot break the app or expose traffic. Local development stays unencrypted.
@@ -187,11 +193,13 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 
 - The Terraform PR check fails while the ACM certificate is `PENDING_VALIDATION`.
 - Keycloak client `EHPR` must allow the CloudFront (or final) URL as redirect URI and web origin; login is untested (see section 14).
-- A real form submission (and therefore migrations on a fresh DB) is untested.
-- `test` and `prod` roles and `_LZA` secrets still have to be created.
+- Migrations ran successfully against the empty 15.17 database when the Lambda started, and dev data was restored (section 12). A real form submission and the data endpoints behind Keycloak login are still untested.
+- `test` and `prod` still need their deploy role (`terraform/ci-role`), `_LZA` secrets, Secrets Manager secrets, SSM parameters and `SCAN_URL`.
+- The old SSM parameters for the three secrets (`postgres/password`, `slack/alerts_webhook_url`, `jwt_secret`) are no longer read and can be deleted.
+- Clean-up after the migration: revoke the temporary access key for the old account and delete the local database dump (it contains personal information).
 - The Aurora master password comes from Secrets Manager and is therefore stored in Terraform state (and the Lambda environment holds the secrets as plain environment variables); keep the state bucket private.
 - **The bastion tunnel does not work yet.** SSM sessions and Run Command are blocked (section 10). Waiting for the platform team to allow `ssmmessages`/`ec2messages` through the central egress or provide a database access pattern.
-- The bastion only exists in dev; `test` and `prod` have no database access host yet. After pulling this change, re-apply `terraform/ci-role` so the pipeline can manage it.
+- The bastion only exists in dev; `test` and `prod` have no database access host yet. The dev `ci-role` has been re-applied with the bastion and secrets permissions; do the same for other environments.
 - The `deploy-api` target hardcodes the function name `ehpr-$(ENV_NAME)-api`.
 
 ## 9. Troubleshooting
@@ -203,6 +211,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 | `Failed to install provider ... EOF` | Retry, or `GODEBUG=http2client=0 terraform init`. |
 | `BucketAlreadyExists` | Bucket names are global; keep the `-a6ec23` suffix. |
 | API 500 `no pg_hba.conf entry ... no encryption` | The Lambda needs `DB_SSL` set (`verify` or `require`). |
+| Plan shows the Lambda environment or `master_password` changing after creating a secret | The secret value has a trailing newline. Rewrite it with `printf '%s'` (see section 3). |
 | Plan shows `web_acl_id` or `kms_key_id` drift | Expected; LZA manages them, the config ignores them. |
 
 ## 10. Connect to the database (dev bastion)
@@ -227,7 +236,7 @@ Findings from testing in dev (December 2026):
 
 Needed from the platform team: allow `ssmmessages.ca-central-1.amazonaws.com` and `ec2messages.ca-central-1.amazonaws.com` (443) through the central egress for the Dev App subnets, or provide shared endpoints or an approved database-access pattern (bastion, VPN or similar). The database also needs TCP 5432 reachable from wherever developers connect.
 
-Until then, the connection steps above cannot be used.
+Until then, the connection steps above cannot be used. For loading data in the meantime see section 12.1, which runs inside the VPC and needs no tunnel.
 
 ## 11. Parity with the previous (ASEA) environment
 
@@ -245,12 +254,14 @@ The live dev environment in the old account (`208435673806`) was compared with t
 | CloudFront WAF, log retention (731 days) and log KMS key | Applied by LZA; Terraform ignores them. |
 | CloudFront alias and certificate, SES | Not created until `domain` is set (certificate pending validation). |
 | Dev bastion host and `ci-role` | New. The bastion's SSM channel is blocked (section 10). |
+| Secrets read from Secrets Manager (3 of 7 values) | Credentials belong in Secrets Manager; the other values stay in SSM (section 2.3). |
+| `DB_SSL=verify` on the Lambda | Encrypted, certificate-verified database connection (section 2.4). |
 
 **In the old account only (not migrated):** the `ehpr-dev-db-backup` cluster (14.22, not in the repo Terraform), SES verified test addresses, a leftover `ehpr-dev-cron` log group, and the SSM parameters `ches/*`, `export/passcode`, `mail_recipients` and `ses_ip`, which neither the Lambda nor Terraform read.
 
 ## 12. Migrating data from the old database
 
-The new database starts empty apart from the schema TypeORM creates at Lambda start. The old dev database is a PostgreSQL 15 cluster, so a data-only dump restores into the same major version.
+The new database starts empty apart from the schema TypeORM creates at Lambda start (and the seeded `health_authorities`). The old dev database is a PostgreSQL 15 cluster, so a data-only dump restores into the same major version.
 
 ```bash
 # dump (old account), data only; schema and migration history come from the new DB
@@ -306,7 +317,7 @@ gh variable set SCAN_URL --env prod --body "https://<prod-cloudfront-domain>"
 
 Because the job runs in the environment, that environment's protection rules apply: `prod` requires a reviewer to approve before a prod scan (including after a prod deploy) starts.
 
-An environment without `SCAN_URL` is skipped with a notice. For now the URLs are the CloudFront domains (`terraform output public_url`); switch the variables to the real domains once the certificates are validated.
+An environment without `SCAN_URL` is skipped with a notice. Only `dev` has one today; `test` and `prod` have not been deployed to the new account. For now the URLs are the CloudFront domains (`terraform output public_url`); switch the variables to the real domains once the certificates are validated.
 
 Notes:
 - The deploy-triggered scans use GitHub's `workflow_run` trigger, which only fires from the default branch, so they start after this work is merged to `main`. Pull request and manual runs work from the branch.
