@@ -251,6 +251,33 @@ pg_dump -h <host> -p <port> -U <user> -d ehpr --data-only --no-owner --no-privil
 
 Dev contained 4 data tables (`health_authorities`, `user`, `mass_email_record`, `submission`), well under 1 MB. The dump holds personal information: keep it in a private directory, never commit it, stage it only in an encrypted bucket, and delete it afterwards. If `health_authorities` is already seeded by a migration, exclude or truncate it before restoring to avoid duplicate-key errors. The restore step is pending a network path into the new database (section 10).
 
+### 12.1 Restoring through the one-off Lambda
+
+The database has no network path from a laptop (see section 10), so the restore runs inside the VPC. `terraform/restore.tf` defines a Lambda `ehpr-<env>-restore`, off by default (`enable_restore = false`). It reads a plain SQL data file from S3, connects with a verified TLS connection, and loads it in one transaction (rolled back on any error). It refuses a non-empty target unless `truncate` is true.
+
+```bash
+# 1. convert the custom-format dump to plain SQL (drops the migrations table)
+pg_restore -l ehpr-data.dump | grep -v " migrations" > list.txt
+pg_restore --data-only -L list.txt -f ehpr-data.sql ehpr-data.dump
+
+# 2. build and create the Lambda
+terraform/restore-lambda/build.sh
+terraform -chdir=terraform apply -var 'domain=' -var enable_restore=true
+
+# 3. stage the file, check, restore
+aws s3 cp ehpr-data.sql s3://ehpr-dev-api-<project>/restore/ehpr-data.sql --sse AES256
+aws lambda invoke --function-name ehpr-dev-restore --payload '{"action":"counts"}' --cli-binary-format raw-in-base64-out out.json; cat out.json
+aws lambda invoke --function-name ehpr-dev-restore --payload '{"action":"restore","key":"restore/ehpr-data.sql","truncate":true}' --cli-binary-format raw-in-base64-out out.json; cat out.json
+
+# 4. clean up: delete the S3 object and the local SQL, then remove the Lambda
+aws s3 rm s3://ehpr-dev-api-<project>/restore/ehpr-data.sql
+terraform -chdir=terraform apply -var 'domain='
+```
+
+Notes: the handler skips the psql-only `\restrict`/`\unrestrict` lines and `SET transaction_timeout` that a PostgreSQL 17 `pg_restore` writes, because the server is 15. Sequences are set by the dump (`health_authorities_id_seq`).
+
+Dev was restored on 2026-12-14 (8 health authorities, 22 users, 28 mass email records, 18 submissions, matching the dump). The Lambda, staged object and local SQL were then removed.
+
 ## 13. Security scanning (OWASP ZAP)
 
 `.github/workflows/zap-scan.yml` scans the deployed site of an environment with OWASP ZAP and opens or updates a GitHub issue with the findings (`<env> - ZAP Baseline Report` or `<env> - ZAP Full Scan Report`). It does not block merges.
