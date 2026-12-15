@@ -178,7 +178,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 ## 8. Known issues and open items
 
 - The Terraform PR check fails while the ACM certificate is `PENDING_VALIDATION`.
-- Keycloak client `EHPR` must allow the CloudFront (or final) URL as redirect URI and web origin; login is untested.
+- Keycloak client `EHPR` must allow the CloudFront (or final) URL as redirect URI and web origin; login is untested (see section 14).
 - A real form submission (and therefore migrations on a fresh DB) is untested.
 - `test` and `prod` roles and `_LZA` secrets still have to be created.
 - The Aurora master password comes from SSM and is therefore stored in Terraform state; keep the state bucket private.
@@ -303,3 +303,31 @@ Notes:
 - Ignored rules live in `.zap/rules.tsv`.
 - Older versions of the ZAP actions (v0.12.0) fail at the report artifact upload. The workflows use `action-baseline@v0.15.0` and `action-full-scan@v0.13.0`. The manual `pr-zap-prod.yml` workflow was bumped to the same full-scan version.
 - The dev baseline scan reported a vulnerable JS library, missing or permissive CSP directives (`unsafe-eval`, `unsafe-inline`) and missing cross-origin headers (COEP, COOP, CORP). These are tracked in the generated issue and have not been triaged.
+
+## 14. Keycloak login (redirect URI)
+
+Login uses an external Keycloak and the web app reads three values at **build time** (`NEXT_PUBLIC_KC_URL`, `NEXT_PUBLIC_KC_REALM`, `NEXT_PUBLIC_KC_CLIENT_ID`) plus the redirect URI (`NEXT_PUBLIC_KC_REDIRECT_URI`), all from the GitHub environment variables. The API gets `KC_URL`, `KC_REALM` and `KC_CLIENT_ID` from SSM (`/<project_code>/<env>/keycloak_*`).
+
+| Setting | Dev value (GitHub environment `dev`) |
+|---|---|
+| `KC_URL` | `https://common-logon-test.hlth.gov.bc.ca/auth` |
+| `KC_REALM` | `moh_applications` |
+| `KC_CLIENT_ID` | `EHPR` |
+| `KC_REDIRECT_URI` | `https://dev.ehpr.gov.bc.ca/login` (custom domain) |
+
+Until the custom domain and certificate exist, the site is only reachable on its CloudFront URL (`terraform output public_url`), and Keycloak rejects a login from a URL that is not registered on the client (`Invalid parameter: redirect_uri`).
+
+**Steps to enable login on the CloudFront URL**
+
+1. Get the URL: `terraform -chdir=terraform output -raw public_url` (for example `d1z5soag378uza.cloudfront.net`).
+2. Ask the owner of the Keycloak client (the team that administers `EHPR` in realm `moh_applications`, usually through the Common Hosted Single Sign-on / Common Logon request process) to add to client `EHPR`:
+   - Valid redirect URIs: `https://<cloudfront-domain>/login` (and `https://<cloudfront-domain>/*` if post-logout redirects are used, because the app sends `post_logout_redirect_uri = <origin>/login`).
+   - Web origins: `https://<cloudfront-domain>`.
+3. Point the build at that URL by changing the `dev` GitHub environment variable `KC_REDIRECT_URI` to `https://<cloudfront-domain>/login` (Settings > Environments > dev > Variables), or `gh variable set KC_REDIRECT_URI --env dev --body https://<cloudfront-domain>/login`.
+4. Rebuild and deploy the web app (push the `dev` tag, or run the dev deployment workflow) so the new value is compiled in. Changing the variable alone has no effect on the already deployed site.
+5. Open the CloudFront URL, go to `/login` and sign in with a user whose email is in the `user` table (restored from the old environment).
+6. When the custom domain `dev.ehpr.gov.bc.ca` is live, set `KC_REDIRECT_URI` back to `https://dev.ehpr.gov.bc.ca/login` and redeploy. Keep both redirect URIs on the Keycloak client during the transition.
+
+For `test` and `prod`, repeat the same steps with their own client redirect URIs and environment variables. Local development keeps `http://localhost:3000/login`.
+
+**Checking it worked:** after login the browser calls `/api/v1/registrants` with a bearer token and returns 200 instead of 403. The users and submissions restored in section 12 should then be visible.
