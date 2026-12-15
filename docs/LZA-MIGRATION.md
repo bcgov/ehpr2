@@ -97,7 +97,7 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 
 - **What:** the database password, Slack webhook URL and JWT secret are read with `aws_secretsmanager_secret_version` instead of `aws_ssm_parameter`, using the same names (`/ehpr/<env>/postgres/password`, `/slack/alerts_webhook_url`, `/jwt_secret`). The Keycloak settings and the update-confirmation flag stay in SSM because they are configuration. `terraform/ci-role` gained `ReadSecrets` (`secretsmanager:GetSecretValue`/`DescribeSecret` on `secret:/*/<env>/*`).
 - **Why:** Secrets Manager is the AWS store meant for credentials (access policies, audit, rotation support), while Parameter Store holds configuration. The app is unchanged because Terraform still injects the values as Lambda environment variables.
-- **Migrating:** the dev secrets were copied from the old SSM parameters; the SSM parameters for the three secrets are no longer read and can be deleted.
+- **Migrating:** the dev secrets were copied from the old SSM parameters; the SSM parameters for the three secrets were then deleted from dev (nothing read them).
 
 ### 2.4 API (`apps/api/src/ormconfig.ts`)
 
@@ -195,7 +195,6 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 - Keycloak client `EHPR` must allow the CloudFront (or final) URL as redirect URI and web origin; login is untested (see section 14).
 - Migrations ran successfully against the empty 15.17 database when the Lambda started, and dev data was restored (section 12). A real form submission and the data endpoints behind Keycloak login are still untested.
 - `test` and `prod` still need their deploy role (`terraform/ci-role`), `_LZA` secrets, Secrets Manager secrets, SSM parameters and `SCAN_URL`.
-- The old SSM parameters for the three secrets (`postgres/password`, `slack/alerts_webhook_url`, `jwt_secret`) are no longer read and can be deleted.
 - Clean-up after the migration: revoke the temporary access key for the old account and delete the local database dump (it contains personal information).
 - The Aurora master password comes from Secrets Manager and is therefore stored in Terraform state (and the Lambda environment holds the secrets as plain environment variables); keep the state bucket private.
 - **The bastion tunnel does not work yet.** SSM sessions and Run Command are blocked (section 10). Waiting for the platform team to allow `ssmmessages`/`ec2messages` through the central egress or provide a database access pattern.
