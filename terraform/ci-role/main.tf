@@ -80,6 +80,12 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
+    sid       = "ReadSecrets"
+    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+    resources = ["arn:aws:secretsmanager:${var.region}:${local.account_id}:secret:/*/${var.environment}/*"]
+  }
+
+  statement {
     sid = "ManagedRoles"
     actions = [
       "iam:GetRole", "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole", "iam:TagRole",

@@ -87,6 +87,12 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 - **Backend config:** `region = "ca-central-1"` is now required by the backend, and `use_lockfile = true` replaces `dynamodb_table`, which is deprecated and needs an extra DynamoDB table.
 - **Workflows (`deploy-dev|test|prod.yml`, `pr-check-terraform.yml`):** Read `AWS_SA_ROLE_ARN_LZA`, `AWS_ACCOUNT_ID_LZA` and `CLOUDFRONT_ID_LZA`. New secrets with a suffix let the old account's secrets remain until cut-over, and nothing breaks if both exist. `tf-discard-run.yml` and `README.md` only carry the renamed project code and `LZA` wording.
 
+### 2.2a Secrets in Secrets Manager (`terraform/secrets.tf`)
+
+- **What:** the database password, Slack webhook URL and JWT secret are read with `aws_secretsmanager_secret_version` instead of `aws_ssm_parameter`, using the same names (`/ehpr/<env>/postgres/password`, `/slack/alerts_webhook_url`, `/jwt_secret`). The Keycloak settings and the update-confirmation flag stay in SSM because they are configuration. `terraform/ci-role` gained `ReadSecrets` (`secretsmanager:GetSecretValue`/`DescribeSecret` on `secret:/*/<env>/*`).
+- **Why:** Secrets Manager is the AWS store meant for credentials (access policies, audit, rotation support), while Parameter Store holds configuration. The app is unchanged because Terraform still injects the values as Lambda environment variables.
+- **Migrating:** the dev secrets were copied from the old SSM parameters; the SSM parameters for the three secrets are no longer read and can be deleted.
+
 ### 2.3 API (`apps/api/src/ormconfig.ts`)
 
 - **What:** `ssl` is now driven by a `DB_SSL` environment variable: `off` (default, as on `main`), `require` (encrypted, certificate not verified) or `verify` (encrypted, certificate verified against the bundled RDS CA file `apps/api/src/database/certs/rds-global-bundle.pem`). `nest-cli.json` copies the bundle into `dist`, and `terraform/api.tf` sets `DB_SSL = "verify"` on the Lambda.
@@ -96,7 +102,9 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 ## 3. Prerequisites
 
 - AWS access to the account (SSO role with admin for the first apply), AWS CLI v2, Terraform >= 1.10, Node 22 and Yarn 4 (via the repo's `yarnPath`), `zip`, `make`.
-- SSM parameters for the environment must exist (database credentials and app secrets, see `terraform/*.tf` data sources).
+- **Secrets Manager** secrets (plain strings) must exist for the environment: `/ehpr/<env>/postgres/password`, `/ehpr/<env>/slack/alerts_webhook_url`, `/ehpr/<env>/jwt_secret`.
+- **SSM parameters** (configuration, not secret) must exist: `/ehpr/<env>/keycloak_auth_url`, `keycloak_realm`, `keycloak_client_id` and `/ehpr/<env>/mail/enable_update_confirmation`.
+- Create a secret without a trailing newline, for example `printf '%s' "$VALUE" > f; aws secretsmanager create-secret --name /ehpr/<env>/jwt_secret --secret-string file://f`. A trailing newline changes the value and would change the database password Terraform sets.
 - Behind Zscaler: set `ca_bundle` in `~/.aws/config` to the system CA file (`/etc/ssl/certs/ca-certificates.crt`).
 
 ## 4. Running Terraform for an environment
@@ -181,7 +189,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 - Keycloak client `EHPR` must allow the CloudFront (or final) URL as redirect URI and web origin; login is untested (see section 14).
 - A real form submission (and therefore migrations on a fresh DB) is untested.
 - `test` and `prod` roles and `_LZA` secrets still have to be created.
-- The Aurora master password comes from SSM and is therefore stored in Terraform state; keep the state bucket private.
+- The Aurora master password comes from Secrets Manager and is therefore stored in Terraform state (and the Lambda environment holds the secrets as plain environment variables); keep the state bucket private.
 - **The bastion tunnel does not work yet.** SSM sessions and Run Command are blocked (section 10). Waiting for the platform team to allow `ssmmessages`/`ec2messages` through the central egress or provide a database access pattern.
 - The bastion only exists in dev; `test` and `prod` have no database access host yet. After pulling this change, re-apply `terraform/ci-role` so the pipeline can manage it.
 - The `deploy-api` target hardcodes the function name `ehpr-$(ENV_NAME)-api`.

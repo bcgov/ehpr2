@@ -20,7 +20,7 @@ resource "aws_rds_cluster" "pgsql" {
   availability_zones  = ["ca-central-1a", "ca-central-1b"]
   database_name       = replace(var.project_code, "-", "_")
   master_username     = var.db_username
-  master_password     = data.aws_ssm_parameter.postgres_password.value
+  master_password     = data.aws_secretsmanager_secret_version.postgres_password.secret_string
   storage_encrypted   = true
   deletion_protection = true
 

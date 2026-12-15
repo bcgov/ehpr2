@@ -84,18 +84,18 @@ resource "aws_lambda_function" "api" {
       DB_SSL                     = "verify"
       POSTGRES_HOST              = aws_rds_cluster.pgsql.endpoint
       POSTGRES_DATABASE          = aws_rds_cluster.pgsql.database_name
-      POSTGRES_PASSWORD          = data.aws_ssm_parameter.postgres_password.value
+      POSTGRES_PASSWORD          = data.aws_secretsmanager_secret_version.postgres_password.secret_string
       POSTGRES_USERNAME          = var.db_username
       MAIL_FROM                  = var.mail_from
       DOMAIN                     = var.domain
       BUILD_ID                   = var.build_id
       BUILD_INFO                 = var.build_info
-      SLACK_ALERTS_WEBHOOK_URL   = data.aws_ssm_parameter.slack_alerts_webhook_url.value
+      SLACK_ALERTS_WEBHOOK_URL   = data.aws_secretsmanager_secret_version.slack_alerts_webhook_url.secret_string
       ENABLE_UPDATE_CONFIRMATION = data.aws_ssm_parameter.enable_update_confirmation.value
       KC_URL                     = data.aws_ssm_parameter.keycloak_auth_url.value
       KC_REALM                   = data.aws_ssm_parameter.keycloak_realm.value
       KC_CLIENT_ID               = data.aws_ssm_parameter.keycloak_client_id.value
-      JWT_SECRET                 = data.aws_ssm_parameter.jwt_secret.value
+      JWT_SECRET                 = data.aws_secretsmanager_secret_version.jwt_secret.secret_string
       FEATURE_MASS_EMAIL         = var.feature_mass_email
     }
   }

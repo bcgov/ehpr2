@@ -29,7 +29,7 @@ resource "aws_lambda_function" "restore" {
       POSTGRES_HOST     = aws_rds_cluster.pgsql.endpoint
       POSTGRES_DATABASE = aws_rds_cluster.pgsql.database_name
       POSTGRES_USERNAME = var.db_username
-      POSTGRES_PASSWORD = data.aws_ssm_parameter.postgres_password.value
+      POSTGRES_PASSWORD = data.aws_secretsmanager_secret_version.postgres_password.secret_string
       RESTORE_BUCKET    = aws_s3_bucket.api.bucket
     }
   }
