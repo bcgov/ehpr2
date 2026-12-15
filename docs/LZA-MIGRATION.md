@@ -195,7 +195,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 - Keycloak client `EHPR` must allow the CloudFront (or final) URL as redirect URI and web origin; login is untested (see section 14).
 - Migrations ran successfully against the empty 15.17 database when the Lambda started, and dev data was restored (section 12). A real form submission and the data endpoints behind Keycloak login are still untested.
 - `test` and `prod` still need their deploy role (`terraform/ci-role`), `_LZA` secrets, Secrets Manager secrets, SSM parameters and `SCAN_URL`.
-- Clean-up after the migration: revoke the temporary access key for the old account and delete the local database dump (it contains personal information).
+- Clean-up after the migration: revoke the temporary access key for the old account (the local dump has been deleted).
 - The Aurora master password comes from Secrets Manager and is therefore stored in Terraform state (and the Lambda environment holds the secrets as plain environment variables); keep the state bucket private.
 - **The bastion tunnel does not work yet.** SSM sessions and Run Command are blocked (section 10). Waiting for the platform team to allow `ssmmessages`/`ec2messages` through the central egress or provide a database access pattern.
 - The bastion only exists in dev; `test` and `prod` have no database access host yet. The dev `ci-role` has been re-applied with the bastion and secrets permissions; do the same for other environments.
