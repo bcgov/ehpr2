@@ -89,9 +89,9 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 
 ### 2.3 API (`apps/api/src/ormconfig.ts`)
 
-- **What:** `ssl: process.env.RUNTIME_ENV === 'hosted' ? { rejectUnauthorized: false } : false`.
-- **Why:** Aurora PostgreSQL 15 and later enforces `rds.force_ssl`. Without SSL the Lambda failed with `no pg_hba.conf entry ... no encryption` and returned 500. Local development keeps SSL off because only the hosted Lambda talks to Aurora.
-- **Trade-off:** The connection is encrypted, but the server certificate is not verified. Trusting the RDS CA bundle (`rejectUnauthorized: true` with the CA) would be the stricter follow-up.
+- **What:** `ssl` is now driven by a `DB_SSL` environment variable: `off` (default, as on `main`), `require` (encrypted, certificate not verified) or `verify` (encrypted, certificate verified against the bundled RDS CA file `apps/api/src/database/certs/rds-global-bundle.pem`). `nest-cli.json` copies the bundle into `dist`, and `terraform/api.tf` sets `DB_SSL = "verify"` on the Lambda.
+- **Why:** Aurora PostgreSQL 17 enforced SSL and the Lambda failed with `no pg_hba.conf entry ... no encryption`. On the current 15.17 cluster `rds.force_ssl` is `0`, so SSL is optional, but the Lambda still encrypts and verifies the server so a parameter or version change cannot break the app or expose traffic. Local development stays unencrypted.
+- **Refreshing the bundle:** download `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` over the file when AWS rotates CAs.
 
 ## 3. Prerequisites
 
@@ -194,7 +194,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 | `InvalidGrantException` / expired session | `aws sso logout`, then `aws sso login --use-device-code`. |
 | `Failed to install provider ... EOF` | Retry, or `GODEBUG=http2client=0 terraform init`. |
 | `BucketAlreadyExists` | Bucket names are global; keep the `-a6ec23` suffix. |
-| API 500 `no pg_hba.conf entry ... no encryption` | Needs the SSL change in `ormconfig.ts`. |
+| API 500 `no pg_hba.conf entry ... no encryption` | The Lambda needs `DB_SSL` set (`verify` or `require`). |
 | Plan shows `web_acl_id` or `kms_key_id` drift | Expected; LZA manages them, the config ignores them. |
 
 ## 10. Connect to the database (dev bastion)

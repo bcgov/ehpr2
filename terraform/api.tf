@@ -81,6 +81,7 @@ resource "aws_lambda_function" "api" {
       NODE_ENV                   = "production"
       AWS_S3_REGION              = var.region
       RUNTIME_ENV                = "hosted"
+      DB_SSL                     = "verify"
       POSTGRES_HOST              = aws_rds_cluster.pgsql.endpoint
       POSTGRES_DATABASE          = aws_rds_cluster.pgsql.database_name
       POSTGRES_PASSWORD          = data.aws_ssm_parameter.postgres_password.value
