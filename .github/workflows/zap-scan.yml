@@ -6,9 +6,10 @@ name: ZAP Scan
 #   - workflow_run:     passive baseline scan of the environment that was just deployed
 #   - workflow_dispatch: choose the environment and the scan type
 #
-# Target URLs come from repository variables SCAN_URL_DEV, SCAN_URL_TEST and
-# SCAN_URL_PROD (Settings > Secrets and variables > Actions > Variables).
-# An environment without a URL is skipped.
+# The target URL is the SCAN_URL variable of each GitHub environment (dev, test,
+# prod): Settings > Environments > <env> > Environment variables.
+# An environment without SCAN_URL is skipped. The prod environment's protection
+# rules (required reviewers) apply to prod scans.
 on:
   pull_request:
   workflow_run:
@@ -35,18 +36,16 @@ permissions:
   issues: write
 
 jobs:
-  scan:
+  target:
     # after a deploy, only scan when that deploy succeeded
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      URL_DEV: ${{ vars.SCAN_URL_DEV }}
-      URL_TEST: ${{ vars.SCAN_URL_TEST }}
-      URL_PROD: ${{ vars.SCAN_URL_PROD }}
+    outputs:
+      env: ${{ steps.pick.outputs.env }}
+      scan_type: ${{ steps.pick.outputs.scan_type }}
     steps:
-      - name: Resolve target
-        id: target
+      - name: Pick environment and scan type
+        id: pick
         env:
           EVENT: ${{ github.event_name }}
           INPUT_ENV: ${{ inputs.environment }}
@@ -64,37 +63,43 @@ jobs:
               esac ;;
             *) env_name=dev; scan_type=baseline ;;
           esac
-          case "$env_name" in
-            prod) url="$URL_PROD" ;;
-            test) url="$URL_TEST" ;;
-            *)    url="$URL_DEV" ;;
-          esac
           echo "env=$env_name" >> "$GITHUB_OUTPUT"
           echo "scan_type=$scan_type" >> "$GITHUB_OUTPUT"
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          if [ -z "$url" ]; then
-            echo "::notice::No SCAN_URL_$(echo "$env_name" | tr a-z A-Z) variable is set; skipping the $env_name scan."
+
+  scan:
+    needs: target
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ needs.target.outputs.env }}
+    env:
+      SCAN_URL: ${{ vars.SCAN_URL }}
+    steps:
+      - name: Check target
+        id: check
+        run: |
+          if [ -z "$SCAN_URL" ]; then
+            echo "::notice::No SCAN_URL variable is set on the ${{ needs.target.outputs.env }} environment; skipping the scan."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout
-        if: steps.target.outputs.skip != 'true'
+        if: steps.check.outputs.skip != 'true'
         uses: actions/checkout@v4
 
       - name: ZAP baseline scan
-        if: steps.target.outputs.skip != 'true' && steps.target.outputs.scan_type == 'baseline'
+        if: steps.check.outputs.skip != 'true' && needs.target.outputs.scan_type == 'baseline'
         uses: zaproxy/action-baseline@v0.15.0
         with:
-          target: ${{ steps.target.outputs.url }}
-          issue_title: ${{ steps.target.outputs.env }} - ZAP Baseline Report
+          target: ${{ vars.SCAN_URL }}
+          issue_title: ${{ needs.target.outputs.env }} - ZAP Baseline Report
           rules_file_name: .zap/rules.tsv
           cmd_options: '-I'
 
       - name: ZAP full scan
-        if: steps.target.outputs.skip != 'true' && steps.target.outputs.scan_type == 'full'
+        if: steps.check.outputs.skip != 'true' && needs.target.outputs.scan_type == 'full'
         uses: zaproxy/action-full-scan@v0.13.0
         with:
-          target: ${{ steps.target.outputs.url }}
-          issue_title: ${{ steps.target.outputs.env }} - ZAP Full Scan Report
+          target: ${{ vars.SCAN_URL }}
+          issue_title: ${{ needs.target.outputs.env }} - ZAP Full Scan Report
           rules_file_name: .zap/rules.tsv
           cmd_options: '-I'

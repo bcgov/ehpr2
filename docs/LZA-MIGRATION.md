@@ -288,15 +288,17 @@ Dev was restored on 2026-12-14 (8 health authorities, 22 users, 28 mass email re
 | After a deploy (`Deployment to aws dev/test/prod environment`) | Passive baseline scan of the environment that was deployed, only if the deploy succeeded. |
 | Manual (**Actions → ZAP Scan → Run workflow**) | You choose the environment (`dev`, `test`, `prod`) and the scan type: `baseline` (passive) or `full` (adds active attacks; use with care on prod). |
 
-**Target URLs** come from repository variables, so nothing is hardcoded in the workflow. Set them under *Settings → Secrets and variables → Actions → Variables*, or with the CLI:
+**Target URLs** are an environment variable named `SCAN_URL` on each GitHub environment (`dev`, `test`, `prod`), so the workflow has no hardcoded URLs and the same name is used everywhere. The scan job runs in the environment it scans and reads `vars.SCAN_URL`. Set them under *Settings → Environments → (environment) → Environment variables*, or with the CLI:
 
 ```bash
-gh variable set SCAN_URL_DEV  --body "https://<dev-cloudfront-domain>"
-gh variable set SCAN_URL_TEST --body "https://<test-cloudfront-domain>"
-gh variable set SCAN_URL_PROD --body "https://<prod-cloudfront-domain>"
+gh variable set SCAN_URL --env dev  --body "https://<dev-cloudfront-domain>"
+gh variable set SCAN_URL --env test --body "https://<test-cloudfront-domain>"
+gh variable set SCAN_URL --env prod --body "https://<prod-cloudfront-domain>"
 ```
 
-An environment without a variable is skipped with a notice. For now the URLs are the CloudFront domains (`terraform output public_url`); switch the variables to the real domains once the certificates are validated.
+Because the job runs in the environment, that environment's protection rules apply: `prod` requires a reviewer to approve before a prod scan (including after a prod deploy) starts.
+
+An environment without `SCAN_URL` is skipped with a notice. For now the URLs are the CloudFront domains (`terraform output public_url`); switch the variables to the real domains once the certificates are validated.
 
 Notes:
 - The deploy-triggered scans use GitHub's `workflow_run` trigger, which only fires from the default branch, so they start after this work is merged to `main`. Pull request and manual runs work from the branch.
