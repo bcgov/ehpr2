@@ -1,1 +1,9 @@
-{ "name": "ehpr-restore", "private": true, "type": "module", "dependencies": { "pg": "8.13.1", "pg-copy-streams": "6.0.6" } }
+{
+  "name": "ehpr-restore",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "pg": "8.13.1",
+    "pg-copy-streams": "6.0.6"
+  }
+}

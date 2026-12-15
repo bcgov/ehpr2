@@ -24,13 +24,14 @@ const connect = async () => {
   return client;
 };
 
-const counts = async (client) => {
+const counts = async client => {
   const out = {};
-  for (const t of TABLES) out[t] = +(await client.query(`SELECT count(*) FROM public."${t}"`)).rows[0].count;
+  for (const t of TABLES)
+    out[t] = +(await client.query(`SELECT count(*) FROM public."${t}"`)).rows[0].count;
   return out;
 };
 
-export const handler = async (event) => {
+export const handler = async event => {
   const client = await connect();
   try {
     if (event.action === 'counts') return await counts(client);
@@ -42,13 +43,15 @@ export const handler = async (event) => {
     const lines = (await body.Body.transformToString()).split('\n');
 
     const before = await counts(client);
-    if (!event.truncate && Object.values(before).some((n) => n > 0)) {
+    if (!event.truncate && Object.values(before).some(n => n > 0)) {
       throw new Error(`target not empty ${JSON.stringify(before)}; pass truncate:true to replace`);
     }
 
     await client.query('BEGIN');
     if (event.truncate) {
-      await client.query(`TRUNCATE ${TABLES.map((t) => `public."${t}"`).join(', ')} RESTART IDENTITY CASCADE`);
+      await client.query(
+        `TRUNCATE ${TABLES.map(t => `public."${t}"`).join(', ')} RESTART IDENTITY CASCADE`,
+      );
     }
     let stmt = '';
     for (let i = 0; i < lines.length; i++) {
@@ -60,7 +63,14 @@ export const handler = async (event) => {
         await pipeline(Readable.from([rows.join('\n') + '\n']), stream);
         continue;
       }
-      if (!line.trim() || line.startsWith('--') || line.startsWith('SET transaction_timeout') || line.startsWith('\\restrict') || line.startsWith('\\unrestrict')) continue;
+      if (
+        !line.trim() ||
+        line.startsWith('--') ||
+        line.startsWith('SET transaction_timeout') ||
+        line.startsWith('\\restrict') ||
+        line.startsWith('\\unrestrict')
+      )
+        continue;
       stmt += line + '\n';
       if (line.endsWith(';')) {
         await client.query(stmt);
