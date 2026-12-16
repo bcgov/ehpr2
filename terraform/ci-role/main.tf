@@ -72,7 +72,7 @@ data "aws_iam_policy_document" "deploy" {
     sid = "Services"
     actions = [
       "cloudfront:*", "lambda:*", "apigateway:*", "rds:*", "ses:*", "logs:*",
-      "acm:ListCertificates", "acm:DescribeCertificate",
+      "acm:ListCertificates", "acm:DescribeCertificate", "acm:GetCertificate", "acm:ListTagsForCertificate",
       "ssm:GetParameter", "ssm:GetParameters", "kms:Decrypt",
       "ec2:Describe*", "ec2:CreateNetworkInterface", "ec2:DeleteNetworkInterface",
     ]
