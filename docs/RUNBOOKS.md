@@ -3,11 +3,11 @@
 Operational procedures for the EHPR application. Replace `<env>` with `dev`, `test` or `prod`. Commands assume you have logged in to the right AWS account:
 
 ```bash
-aws sso login --profile BCGOV_LZA_Admin-129482869782 --use-device-code
-export AWS_PROFILE=BCGOV_LZA_Admin-129482869782 AWS_REGION=ca-central-1
+aws sso login --profile <profile> --use-device-code
+export AWS_PROFILE=<profile> AWS_REGION=ca-central-1
 ```
 
-Behind Zscaler, set `ca_bundle` in `~/.aws/config` (`/etc/ssl/certs/ca-certificates.crt`).
+Behind a TLS-inspecting proxy, set `ca_bundle` in `~/.aws/config` (`/etc/ssl/certs/ca-certificates.crt`).
 
 ## Index
 
@@ -139,7 +139,7 @@ The database has no network route from a laptop, so database work runs inside th
    ```
 4. Clean up: delete the S3 object, `shred -u` every local copy of the dump and SQL, then `terraform apply` without `enable_restore` to remove the Lambda.
 
-The dumps contain personal information: keep them in a private directory, never commit them, and delete them afterwards. For reads and ad hoc queries the same approach works with a small Lambda; until the platform team allows the SSM channels (LZA-MIGRATION section 10), a laptop tunnel does not.
+The dumps contain personal information: keep them in a private directory, never commit them, and delete them afterwards. For reads and ad hoc queries the same approach works with a small Lambda; a laptop tunnel via the dev bastion also works (`make db-tunnel`, LZA-MIGRATION section 10).
 
 ## 8. Custom domain and certificate
 
@@ -185,7 +185,7 @@ For `test` or `prod` in the LZA account:
 
 | Symptom | Fix |
 |---|---|
-| `Invalid parameter: redirect_uri` at login | The URL is not registered on Keycloak client `EHPR`. Ask the client owner to add `https://<host>/login` as a valid redirect URI and `https://<host>` as a web origin. |
+| `Invalid parameter: redirect_uri` at login | The URL is not registered on Keycloak client (`KC_CLIENT_ID`). Ask the client owner to add `https://<host>/login` as a valid redirect URI and `https://<host>` as a web origin. |
 | Redirect goes to the wrong host | `KC_REDIRECT_URI` is compiled into the web build. Change the GitHub environment variable and redeploy the web app. |
 | Login works but API returns 403 | The user's email is not in the `user` table, or their role is not `Admin` or `User`. |
 
@@ -218,6 +218,6 @@ Local settings use `http://localhost:3000/login` as the redirect URI and no data
 | Refresh the RDS CA bundle | download `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` to `apps/api/src/database/certs/rds-global-bundle.pem`, commit, deploy |
 | Terraform state lock stuck | make sure no apply is running, then `terraform -chdir=terraform force-unlock <lock id>` |
 | Terraform provider download fails | `GODEBUG=http2client=0 terraform init` |
-| AWS CLI certificate errors | set `ca_bundle` in `~/.aws/config` (Zscaler) |
+| AWS CLI certificate errors | set `ca_bundle` in `~/.aws/config` (TLS-inspecting proxy) |
 | SSO session expired | `aws sso logout`, then `aws sso login --use-device-code` |
-| Open the dev database from a laptop | not possible today; see LZA-MIGRATION section 10 |
+| Open the dev database from a laptop | `make db-tunnel`, then connect to `localhost:5454`; see LZA-MIGRATION section 10 |

@@ -74,7 +74,7 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 
 #### `bastion.tf` (new): database access host (dev only)
 - **What:** A `t3.nano` Amazon Linux 2023 instance (AMI from the public SSM parameter, `ignore_changes = [ami]`) in the first sorted App subnet, created only when `target_env == "dev"`. It has an IAM role with `AmazonSSMManagedInstanceCore`, an instance profile, IMDSv2 required, and an encrypted gp3 root volume. Its own security group has no inbound rules and allows HTTPS outbound only (for the SSM endpoints). It also carries the LZA `App` security group. Outputs `bastion_instance_id`.
-- **Why:** Aurora is in the private Data subnets, so developers (for example with DBeaver) need a way in. Using SSM Session Manager port forwarding means no open ports, no SSH keys and no key rotation, and access is controlled by IAM and logged. Reusing the `App` security group, which already reaches the `Data` group on 5432 for the API Lambda, avoids editing an LZA-managed security group. A `make db-tunnel` target uses it. See section 10. **Status:** the instance registers with SSM (`Online`) but sessions and commands do not arrive, so the tunnel does not work yet (see the finding in section 10).
+- **Why:** Aurora is in the private Data subnets, so developers (for example with DBeaver) need a way in. Using SSM Session Manager port forwarding means no open ports, no SSH keys and no key rotation, and access is controlled by IAM and logged. Reusing the `App` security group, which already reaches the `Data` group on 5432 for the API Lambda, avoids editing an LZA-managed security group. A `make db-tunnel` target uses it. See section 10.
 
 #### `restore.tf` and `restore-lambda/` (new): one-off data restore
 - **What:** A Lambda `ehpr-<env>-restore` inside the VPC, created only with `-var enable_restore=true` (default `false`). `restore-lambda/` holds the handler, `package.json` and `build.sh`, which builds `restore.zip` (git-ignored) with the RDS CA bundle.
@@ -111,7 +111,7 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 - **Secrets Manager** secrets (plain strings) must exist for the environment: `/ehpr/<env>/postgres/password`, `/ehpr/<env>/slack/alerts_webhook_url`, `/ehpr/<env>/jwt_secret`.
 - **SSM parameters** (configuration, not secret) must exist: `/ehpr/<env>/keycloak_auth_url`, `keycloak_realm`, `keycloak_client_id` and `/ehpr/<env>/mail/enable_update_confirmation`.
 - Create a secret without a trailing newline, for example `printf '%s' "$VALUE" > f; aws secretsmanager create-secret --name /ehpr/<env>/jwt_secret --secret-string file://f`. A trailing newline changes the value and would change the database password Terraform sets.
-- Behind Zscaler: set `ca_bundle` in `~/.aws/config` to the system CA file (`/etc/ssl/certs/ca-certificates.crt`).
+- Behind a TLS-inspecting proxy: set `ca_bundle` in `~/.aws/config` to the system CA file (`/etc/ssl/certs/ca-certificates.crt`).
 
 ## 4. Running Terraform for an environment
 
@@ -192,12 +192,11 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 ## 8. Known issues and open items
 
 - The Terraform PR check fails while the ACM certificate is `PENDING_VALIDATION`.
-- Keycloak client `EHPR` must allow the CloudFront (or final) URL as redirect URI and web origin; login is untested (see section 14).
+- Keycloak client (`KC_CLIENT_ID`) must allow the CloudFront (or final) URL as redirect URI and web origin; login is untested (see section 14).
 - Migrations ran successfully against the empty 15.17 database when the Lambda started, and dev data was restored (section 12). A real form submission and the data endpoints behind Keycloak login are still untested.
 - `test` and `prod` still need their deploy role (`terraform/ci-role`), `_LZA` secrets, Secrets Manager secrets, SSM parameters and `SCAN_URL`.
 - Clean-up after the migration: revoke the temporary access key for the old account (the local dump has been deleted).
 - The Aurora master password comes from Secrets Manager and is therefore stored in Terraform state (and the Lambda environment holds the secrets as plain environment variables); keep the state bucket private.
-- **The bastion tunnel does not work yet.** SSM sessions and Run Command are blocked (section 10). Waiting for the platform team to allow `ssmmessages`/`ec2messages` through the central egress or provide a database access pattern.
 - The bastion only exists in dev; `test` and `prod` have no database access host yet. The dev `ci-role` has been re-applied with the bastion and secrets permissions; do the same for other environments.
 - The `deploy-api` target hardcodes the function name `ehpr-$(ENV_NAME)-api`.
 
@@ -205,7 +204,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 
 | Symptom | Fix |
 |---|---|
-| `SSL validation failed` from the AWS CLI | Add `ca_bundle` to the profile in `~/.aws/config` (Zscaler). |
+| `SSL validation failed` from the AWS CLI | Add `ca_bundle` to the profile in `~/.aws/config` (TLS-inspecting proxy). |
 | `InvalidGrantException` / expired session | `aws sso logout`, then `aws sso login --use-device-code`. |
 | `Failed to install provider ... EOF` | Retry, or `GODEBUG=http2client=0 terraform init`. |
 | `BucketAlreadyExists` | Bucket names are global; keep the `-a6ec23` suffix. |
@@ -224,18 +223,11 @@ make db-tunnel DB_ENDPOINT=<aurora cluster endpoint>   # forwards localhost:5454
 
 Then connect DBeaver (PostgreSQL) to `localhost:5454` with the DB user and password, and `ssl=true`, `sslmode=require`. The role that applies this needs the EC2 and instance-profile permissions in `terraform/ci-role`; re-apply that config first.
 
-### Known issue: SSM sessions do not reach the bastion
+### Instance role
 
-Findings from testing in dev (December 2026):
+The LZA configures Session Manager preferences to write encrypted logs to CloudWatch and the central S3 bucket. The bastion role therefore carries the LZA-managed policies `AWSAccelerator-SessionManagerLogging` and `AWSAccelerator-Default-SSM-S3-Policy` (the same ones the platform's `EC2-Default-SSM-AD-Role` carries), attached in `terraform/bastion.tf`. The deploy role needs `iam:GetPolicy` and `iam:GetPolicyVersion` on `AWSAccelerator-*` policies (`ReadLzaPolicies` in `terraform/ci-role`).
 
-- The bastion shows `Online` in SSM, but `aws ssm start-session` never opens the local port and `send-command` stays `Pending` / `Delayed`. The agent registers but its message channels (`ssmmessages`, `ec2messages`) do not work.
-- The App subnets route `0.0.0.0/0` through a Transit Gateway (central egress). The VPC only has S3 and DynamoDB gateway endpoints, no SSM interface endpoints. The channels are most likely blocked or not allowed by that path. This was not confirmed from the agent's own logs.
-- **Creating the SSM interface endpoints (`ssm`, `ssmmessages`, `ec2messages`) is not possible:** an organization service control policy explicitly denies `ec2:CreateVpcEndpoint` in this account, even for the admin SSO role. The endpoint code was removed.
-- `session-manager-plugin` must be installed locally (`sudo dpkg -i session-manager-plugin.deb`) for `make db-tunnel`; this is not the cause of the problem above.
-
-Needed from the platform team: allow `ssmmessages.ca-central-1.amazonaws.com` and `ec2messages.ca-central-1.amazonaws.com` (443) through the central egress for the Dev App subnets, or provide shared endpoints or an approved database-access pattern (bastion, VPN or similar). The database also needs TCP 5432 reachable from wherever developers connect.
-
-Until then, the connection steps above cannot be used. For loading data in the meantime see section 12.1, which runs inside the VPC and needs no tunnel.
+`session-manager-plugin` must be installed locally (`sudo dpkg -i session-manager-plugin.deb`) for `make db-tunnel`. For loading data see section 12.1, which runs inside the VPC and needs no tunnel.
 
 ## 11. Parity with the previous (ASEA) environment
 
@@ -252,7 +244,7 @@ The live dev environment in the old account was compared with the new LZA dev ac
 | S3 ownership controls, public access block, default encryption, TLS-only policy | LZA guardrails. Terraform declares them so state matches. |
 | CloudFront WAF, log retention (731 days) and log KMS key | Applied by LZA; Terraform ignores them. |
 | CloudFront alias and certificate, SES | Not created until `domain` is set (certificate pending validation). |
-| Dev bastion host and `ci-role` | New. The bastion's SSM channel is blocked (section 10). |
+| Dev bastion host and `ci-role` | New. See section 10. |
 | Secrets read from Secrets Manager (3 of 7 values) | Credentials belong in Secrets Manager; the other values stay in SSM (section 2.3). |
 | `DB_SSL=verify` on the Lambda | Encrypted, certificate-verified database connection (section 2.4). |
 
@@ -271,7 +263,7 @@ Dev contained 4 data tables (`health_authorities`, `user`, `mass_email_record`, 
 
 ### 12.1 Restoring through the one-off Lambda
 
-The database has no network path from a laptop (see section 10), so the restore runs inside the VPC. `terraform/restore.tf` defines a Lambda `ehpr-<env>-restore`, off by default (`enable_restore = false`). It reads a plain SQL data file from S3, connects with a verified TLS connection, and loads it in one transaction (rolled back on any error). It refuses a non-empty target unless `truncate` is true.
+The database is private, so the restore runs inside the VPC. `terraform/restore.tf` defines a Lambda `ehpr-<env>-restore`, off by default (`enable_restore = false`). It reads a plain SQL data file from S3, connects with a verified TLS connection, and loads it in one transaction (rolled back on any error). It refuses a non-empty target unless `truncate` is true.
 
 ```bash
 # 1. convert the custom-format dump to plain SQL (drops the migrations table)
@@ -331,16 +323,16 @@ Login uses an external Keycloak and the web app reads three values at **build ti
 | Setting | Dev value (GitHub environment `dev`) |
 |---|---|
 | `KC_URL` | `https://<keycloak-host>/auth` (the `KC_URL` variable of the environment) |
-| `KC_REALM` | `moh_applications` |
-| `KC_CLIENT_ID` | `EHPR` |
+| `KC_REALM` | `<realm>` |
+| `KC_CLIENT_ID` | `<client id>` |
 | `KC_REDIRECT_URI` | `https://dev.ehpr.gov.bc.ca/login` (custom domain) |
 
 Until the custom domain and certificate exist, the site is only reachable on its CloudFront URL (`terraform output public_url`), and Keycloak rejects a login from a URL that is not registered on the client (`Invalid parameter: redirect_uri`).
 
 **Steps to enable login on the CloudFront URL**
 
-1. Get the URL: `terraform -chdir=terraform output -raw public_url` (for example `d1z5soag378uza.cloudfront.net`).
-2. Ask the owner of the Keycloak client (the team that administers `EHPR` in realm `moh_applications`, usually through the Common Hosted Single Sign-on / Common Logon request process) to add to client `EHPR`:
+1. Get the URL: `terraform -chdir=terraform output -raw public_url` (for example `d111111abcdef8.cloudfront.net`).
+2. Ask the owner of the Keycloak client (the team that administers the client `<client id>` in realm `<realm>`, usually through the Common Hosted Single Sign-on / Common Logon request process) to add to client `EHPR`:
    - Valid redirect URIs: `https://<cloudfront-domain>/login` (and `https://<cloudfront-domain>/*` if post-logout redirects are used, because the app sends `post_logout_redirect_uri = <origin>/login`).
    - Web origins: `https://<cloudfront-domain>`.
 3. Point the build at that URL by changing the `dev` GitHub environment variable `KC_REDIRECT_URI` to `https://<cloudfront-domain>/login` (Settings > Environments > dev > Variables), or `gh variable set KC_REDIRECT_URI --env dev --body https://<cloudfront-domain>/login`.

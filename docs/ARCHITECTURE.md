@@ -41,6 +41,7 @@ flowchart LR
 ```mermaid
 flowchart TB
   browser([Browser])
+  devr([Developer])
   subgraph edge[Edge]
     cf[CloudFront distribution<br/>WAF attached by LZA Firewall Manager]
   end
@@ -68,6 +69,8 @@ flowchart TB
   cf -->|"/api/*"| apigw
   apigw --> fn
   fn -->|TLS verified, port 5432| db
+  devr -->|SSM Session Manager port forward| bastion
+  bastion -->|TLS, port 5432| db
   fn --> ses
   fn --> cw
   browser -->|OIDC login| kc
@@ -87,7 +90,7 @@ flowchart TB
 | **Aurora PostgreSQL** | Cluster `ehpr-<env>-db`, engine 15.17, one `db.t3.medium` instance in the Data subnets, deletion protection on, automated backups kept 3 days (14 in prod). The `Data` security group allows 5432 from the `App` group. The Lambda uses `DB_SSL=verify` with the bundled RDS CA. |
 | **SES** | Domain identity, DKIM and MAIL FROM, only when `domain` is set. |
 | **Secrets** | Database password, JWT secret and Slack webhook are in Secrets Manager; Keycloak settings and the update-confirmation flag are in SSM. Terraform reads them and passes them to the Lambda as environment variables. |
-| **Dev bastion** | SSM-only host, dev only. Its SSM channel is currently blocked (see LZA-MIGRATION section 10). |
+| **Dev bastion** | SSM-only host, dev only. Reach the database with `make db-tunnel` (see LZA-MIGRATION section 10). |
 
 ## 4. Request flows
 
@@ -124,7 +127,7 @@ sequenceDiagram
   participant API as Lambda API
   participant DB as Aurora
 
-  B->>KC: redirect to login (client EHPR, realm moh_applications)
+  B->>KC: redirect to login (client and realm configured per environment)
   KC-->>B: redirect to /login with code
   B->>KC: exchange code for token
   B->>API: GET /api/v1/registrants (Bearer token)
