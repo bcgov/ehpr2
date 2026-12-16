@@ -1,6 +1,6 @@
 # EHPR migration to AWS Landing Zone Accelerator (LZA)
 
-This document describes everything that changed on the `lza-migration` branch compared to `main`, and how to run the Terraform and deploy the app in the new account.
+This document describes everything that changed on the `lza-migration` branch compared to `main`, and how to run the Terraform and deploy the app in the new account. See also [ARCHITECTURE.md](ARCHITECTURE.md), [CICD.md](CICD.md) and [RUNBOOKS.md](RUNBOOKS.md).
 
 | | |
 |---|---|
