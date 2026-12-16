@@ -2,9 +2,9 @@ name: ZAP Scan
 
 # Scans the deployed CloudFront site of an environment with OWASP ZAP and opens
 # (or updates) a GitHub issue with the findings.
-#   - pull_request:     passive baseline scan of dev
-#   - workflow_run:     passive baseline scan of the environment that was just deployed
-#   - workflow_dispatch: choose the environment and the scan type
+#   - pull_request:     full (active) scan of dev
+#   - workflow_run:     full (active) scan of the environment that was just deployed
+#   - workflow_dispatch: choose the environment and the scan type (default: full)
 #
 # The target URL is the SCAN_URL variable of each GitHub environment (dev, test,
 # prod): Settings > Environments > <env> > Environment variables.
@@ -26,10 +26,10 @@ on:
         options: [dev, test, prod]
         default: dev
       scan_type:
-        description: baseline is passive; full also runs active attacks (use with care on prod)
+        description: full also runs active attacks (use with care on prod); baseline is passive
         type: choice
-        options: [baseline, full]
-        default: baseline
+        options: [full, baseline]
+        default: full
 
 permissions:
   contents: read
@@ -55,13 +55,13 @@ jobs:
           case "$EVENT" in
             workflow_dispatch) env_name="$INPUT_ENV"; scan_type="$INPUT_TYPE" ;;
             workflow_run)
-              scan_type=baseline
+              scan_type=full
               case "$DEPLOY_NAME" in
                 *prod*) env_name=prod ;;
                 *test*) env_name=test ;;
                 *)      env_name=dev ;;
               esac ;;
-            *) env_name=dev; scan_type=baseline ;;
+            *) env_name=dev; scan_type=full ;;
           esac
           echo "env=$env_name" >> "$GITHUB_OUTPUT"
           echo "scan_type=$scan_type" >> "$GITHUB_OUTPUT"

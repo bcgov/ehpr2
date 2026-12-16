@@ -27,7 +27,7 @@ flowchart LR
 | `pr-check-web.yml` | PR touching `apps/web` or `packages/common` | Format check, build common, lint, test and build. |
 | `pr-check-web-a11y.yml` | PR touching `apps/web` | Builds the static site, serves it and runs the accessibility tests; on failure it comments the results on the PR. |
 | `pr-check-terraform.yml` | PR touching `terraform/**` | Assumes the dev deploy role, builds the web and API artifacts and runs `make plan` (no apply). Fails if the plan fails, for example while the ACM certificate is not issued. |
-| `zap-scan.yml` | every PR | Passive OWASP ZAP baseline scan of dev; opens or updates a GitHub issue. Does not block merging. |
+| `zap-scan.yml` | every PR | OWASP ZAP full (active) scan of dev; opens or updates a GitHub issue. Does not block merging. |
 | CodeQL, SonarCloud | every PR | Code scanning and quality gate. |
 | Dependabot | continuous | Dependency security alerts and update PRs. |
 
@@ -90,9 +90,9 @@ These force-push the tag, so each deploy runs from the commit you are on. Check 
 
 | Trigger | Scan |
 |---|---|
-| Pull request | baseline of dev |
-| After a deploy workflow succeeds | baseline of the environment just deployed |
-| Manual (Actions > ZAP Scan > Run workflow) | environment and type (`baseline` or `full`) chosen by you |
+| Pull request | full scan of dev |
+| After a deploy workflow succeeds | full scan of the environment just deployed |
+| Manual (Actions > ZAP Scan > Run workflow) | environment and type (`full` by default, or `baseline`) chosen by you |
 
 Results open or update an issue titled `<env> - ZAP Baseline Report` or `... Full Scan Report`. The deploy-triggered scans only run once the workflow is on the default branch. `pr-zap-prod.yml` is an older manual full scan of the old production URL.
 

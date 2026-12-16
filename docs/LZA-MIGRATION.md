@@ -294,9 +294,9 @@ Dev was restored on 2026-12-14 (8 health authorities, 22 users, 28 mass email re
 
 | Trigger | What runs |
 |---|---|
-| Pull request | Passive baseline scan of dev. |
-| After a deploy (`Deployment to aws dev/test/prod environment`) | Passive baseline scan of the environment that was deployed, only if the deploy succeeded. |
-| Manual (**Actions → ZAP Scan → Run workflow**) | You choose the environment (`dev`, `test`, `prod`) and the scan type: `baseline` (passive) or `full` (adds active attacks; use with care on prod). |
+| Pull request | Full (active) scan of dev. |
+| After a deploy (`Deployment to aws dev/test/prod environment`) | Full (active) scan of the environment that was deployed, only if the deploy succeeded. |
+| Manual (**Actions → ZAP Scan → Run workflow**) | You choose the environment (`dev`, `test`, `prod`) and the scan type: `full` (default, adds active attacks; use with care on prod) or `baseline` (passive). |
 
 **Target URLs** are an environment variable named `SCAN_URL` on each GitHub environment (`dev`, `test`, `prod`), so the workflow has no hardcoded URLs and the same name is used everywhere. The scan job runs in the environment it scans and reads `vars.SCAN_URL`. Set them under *Settings → Environments → (environment) → Environment variables*, or with the CLI:
 

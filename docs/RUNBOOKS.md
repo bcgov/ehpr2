@@ -193,7 +193,7 @@ Details: LZA-MIGRATION section 14.
 
 ## 12. Security scan findings and dependency alerts
 
-- **ZAP:** read the issue `<env> - ZAP Baseline Report`. Fix findings in code or response headers (`terraform/cloudfront/response.js`), or add a justified rule to `.zap/rules.tsv`. Run a manual scan from Actions > ZAP Scan; use `full` on prod only with approval.
+- **ZAP:** read the issue `<env> - ZAP Full Scan Report`. Fix findings in code or response headers (`terraform/cloudfront/response.js`), or add a justified rule to `.zap/rules.tsv`. Run a manual scan from Actions > ZAP Scan; use `full` on prod only with approval.
 - **Dependabot:** `gh api repos/bcgov/ehpr2/dependabot/alerts --paginate` lists alerts. Upgrade with `yarn up -E <package>` or a root `resolutions` entry, run the API and web checks, then merge. Alerts for packages that are not in `yarn.lock` any more close by themselves.
 - **CodeQL / SonarCloud:** fix on the PR; the quality gate must pass.
 
