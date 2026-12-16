@@ -332,7 +332,7 @@ Until the custom domain and certificate exist, the site is only reachable on its
 **Steps to enable login on the CloudFront URL**
 
 1. Get the URL: `terraform -chdir=terraform output -raw public_url` (for example `d111111abcdef8.cloudfront.net`).
-2. Ask the owner of the Keycloak client (the team that administers the client `<client id>` in realm `<realm>`, usually through the Common Hosted Single Sign-on / Common Logon request process) to add to client `EHPR`:
+2. Ask the owner of the Keycloak client (the team that administers the client `<client id>` in realm `<realm>`, usually through the Common Hosted Single Sign-on / Common Logon request process) to add to that client:
    - Valid redirect URIs: `https://<cloudfront-domain>/login` (and `https://<cloudfront-domain>/*` if post-logout redirects are used, because the app sends `post_logout_redirect_uri = <origin>/login`).
    - Web origins: `https://<cloudfront-domain>`.
 3. Point the build at that URL by changing the `dev` GitHub environment variable `KC_REDIRECT_URI` to `https://<cloudfront-domain>/login` (Settings > Environments > dev > Variables), or `gh variable set KC_REDIRECT_URI --env dev --body https://<cloudfront-domain>/login`.
