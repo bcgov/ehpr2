@@ -48,14 +48,15 @@ resource "aws_iam_role_policy_attachment" "bastion_ssm" {
 # log group and S3 bucket. An instance role without these policies cannot open
 # a session. They are the same policies the platform's default SSM role carries
 # (EC2-Default-SSM-AD-Role), which the previous environment's bastion used.
+# Looked up by ARN: the deploy role can call iam:GetPolicy but not iam:ListPolicies.
 data "aws_iam_policy" "lza_session_logging" {
   count = local.has_bastion ? 1 : 0
-  name  = "AWSAccelerator-SessionManagerLogging"
+  arn   = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/AWSAccelerator-SessionManagerLogging"
 }
 
 data "aws_iam_policy" "lza_ssm_s3" {
   count = local.has_bastion ? 1 : 0
-  name  = "AWSAccelerator-Default-SSM-S3-Policy"
+  arn   = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/AWSAccelerator-Default-SSM-S3-Policy"
 }
 
 resource "aws_iam_role_policy_attachment" "bastion_lza_session_logging" {
