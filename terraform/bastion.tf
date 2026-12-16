@@ -44,6 +44,32 @@ resource "aws_iam_role_policy_attachment" "bastion_ssm" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
+# LZA configures Session Manager to log every session to an encrypted CloudWatch
+# log group and S3 bucket. An instance role without these policies cannot open
+# a session. They are the same policies the platform's default SSM role carries
+# (EC2-Default-SSM-AD-Role), which the previous environment's bastion used.
+data "aws_iam_policy" "lza_session_logging" {
+  count = local.has_bastion ? 1 : 0
+  name  = "AWSAccelerator-SessionManagerLogging"
+}
+
+data "aws_iam_policy" "lza_ssm_s3" {
+  count = local.has_bastion ? 1 : 0
+  name  = "AWSAccelerator-Default-SSM-S3-Policy"
+}
+
+resource "aws_iam_role_policy_attachment" "bastion_lza_session_logging" {
+  count      = local.has_bastion ? 1 : 0
+  role       = aws_iam_role.bastion[0].name
+  policy_arn = data.aws_iam_policy.lza_session_logging[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "bastion_lza_ssm_s3" {
+  count      = local.has_bastion ? 1 : 0
+  role       = aws_iam_role.bastion[0].name
+  policy_arn = data.aws_iam_policy.lza_ssm_s3[0].arn
+}
+
 resource "aws_iam_instance_profile" "bastion" {
   count = local.has_bastion ? 1 : 0
   name  = "${local.namespace}-bastion"

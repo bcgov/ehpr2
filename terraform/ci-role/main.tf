@@ -86,6 +86,12 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
+    sid       = "ReadLzaPolicies"
+    actions   = ["iam:GetPolicy", "iam:GetPolicyVersion"]
+    resources = ["arn:aws:iam::${local.account_id}:policy/AWSAccelerator-*"]
+  }
+
+  statement {
     sid = "ManagedRoles"
     actions = [
       "iam:GetRole", "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole", "iam:TagRole",
