@@ -16,10 +16,11 @@ resource "aws_rds_cluster_instance" "pgsql" {
 resource "aws_rds_cluster" "pgsql" {
   cluster_identifier  = local.db_name
   engine              = "aurora-postgresql"
+  engine_version      = "15.17" # same major version as the previous (ASEA) environment
   availability_zones  = ["ca-central-1a", "ca-central-1b"]
   database_name       = replace(var.project_code, "-", "_")
   master_username     = var.db_username
-  master_password     = data.aws_ssm_parameter.postgres_password.value
+  master_password     = data.aws_secretsmanager_secret_version.postgres_password.secret_string
   storage_encrypted   = true
   deletion_protection = true
 
@@ -33,7 +34,8 @@ resource "aws_rds_cluster" "pgsql" {
   lifecycle {
     # https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/rds_cluster#argument-reference
     ignore_changes = [
-      availability_zones
+      availability_zones,
+      engine_version, # minor upgrades are applied automatically by RDS
     ]
   }
 }

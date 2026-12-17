@@ -30,3 +30,9 @@ variable "build_id" {}
 variable "build_info" {}
 
 variable "feature_mass_email" {}
+
+variable "permissions_boundary_arn" {
+  description = "Optional IAM permissions boundary required by the LZA account."
+  type        = string
+  default     = null
+}

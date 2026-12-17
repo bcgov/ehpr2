@@ -4,8 +4,8 @@
 //   environment = var.target_env
 // }
 
-// Have manually copy/pasted the code from the above module
-// TODO re-enable the module once fixed and remove the code below
+// LZA account naming: VPC is tagged "Dev"; subnets are "Dev-App-A", "Dev-Data-B", etc.
+// The web tier (subnets and security group) is not used by any resource, so it is not looked up.
 locals {
 	env_map = {
 		dev = "Dev"
@@ -15,17 +15,13 @@ locals {
 		unclass = "UnClass"
 	}
 	environment = local.env_map[lower(var.target_env)]
-	vpc_name = "${local.environment}_vpc"
-	availability_zones = ["a", "b"]
-	web_subnet_names = [for az in local.availability_zones : "Web_${local.environment}_az${az}_net"]
-	app_subnet_names = [for az in local.availability_zones : "App_${local.environment}_az${az}_net"]
-	data_subnet_names = [for az in local.availability_zones : "Data_${local.environment}_az${az}_net"]
+	vpc_name = local.environment
+	availability_zones = ["A", "B"]
+	app_subnet_names = [for az in local.availability_zones : "${local.environment}-App-${az}"]
+	data_subnet_names = [for az in local.availability_zones : "${local.environment}-Data-${az}"]
 
-	security_group_name_suffix = "_sg"
-
-	web_security_group_name = "Web${local.security_group_name_suffix}"
-	app_security_group_name = "App${local.security_group_name_suffix}"
-	data_security_group_name = "Data${local.security_group_name_suffix}"
+	app_security_group_name = "App"
+	data_security_group_name = "Data"
 }
 
 data "aws_vpc" "main" {
@@ -34,18 +30,6 @@ data "aws_vpc" "main" {
 		values = [local.vpc_name]
 	}
 }
-
-data "aws_subnets" "web" {
-	filter {
-		name = "vpc-id"
-		values = [data.aws_vpc.main.id]
-	}
-	filter {
-		name = "tag:Name"
-		values = local.web_subnet_names
-	}
-}
-
 
 data "aws_subnets" "app" {
 	filter {
@@ -69,14 +53,12 @@ data "aws_subnets" "data" {
 	}
 }
 
-data "aws_security_group" "web" {
-	name = local.web_security_group_name
-}
-
 data "aws_security_group" "app" {
+	vpc_id = data.aws_vpc.main.id
 	name = local.app_security_group_name
 }
 
 data "aws_security_group" "data" {
+	vpc_id = data.aws_vpc.main.id
 	name = local.data_security_group_name
 }

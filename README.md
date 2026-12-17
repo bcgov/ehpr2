@@ -227,9 +227,9 @@ This command will spin up a postgres container, run the API integration tests, t
 
 ## Deployments: 
 
-The application is hosted in the OCIO Cloud platform - AWS LZ2. 
+The application is hosted in the OCIO Cloud platform - AWS LZA. 
 
-In order to access the AWS Accounts for each environment, your IDIRs would have to be onboarded on to LZ2 for the project code `bcbwlp` -  EHPR
+In order to access the AWS Accounts for each environment, your IDIRs would have to be onboarded on to LZA for the project code `a6ec23` -  EHPR
 
 All Deployments to AWS environments are managed through github actions. 
 

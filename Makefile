@@ -29,8 +29,8 @@ LOCAL_API_CONTAINER_NAME = $(PROJECT)_api
 # AWS Environments variables
 export AWS_REGION ?= ca-central-1
 NAMESPACE = $(PROJECT)-$(ENV_NAME)
-APP_SRC_BUCKET = $(NAMESPACE)-app-dist
-API_SRC_BUCKET = $(NAMESPACE)-api
+APP_SRC_BUCKET = $(NAMESPACE)-app-dist-$(LZA_PROJECT)
+API_SRC_BUCKET = $(NAMESPACE)-api-$(LZA_PROJECT)
 
 # Terraform variables
 TERRAFORM_DIR = terraform
@@ -83,14 +83,15 @@ endef
 export TFVARS_DATA
 
 # Terraform cloud backend config variables
-# LZ2 
-LZ2_PROJECT = bcbwlp
+# LZA 
+LZA_PROJECT = a6ec23
 
 # Terraform Cloud backend config variables
 define TF_BACKEND_CFG
-bucket = "terraform-remote-state-$(LZ2_PROJECT)-$(ENV_NAME)"
+bucket = "terraform-remote-state-$(LZA_PROJECT)-$(ENV_NAME)"
 key = ".terraform/terraform.tfstate"
-dynamodb_table ="terraform-remote-state-lock-$(LZ2_PROJECT)"
+region = "ca-central-1"
+use_lockfile = true
 endef
 export TF_BACKEND_CFG
 
@@ -327,9 +328,19 @@ migration-revert:
 
 # docker exec ehpr_api yarn typeorm migration:generate -n AddSubmissionEntity
 
-# DB Tunneling
+# DB tunnel through the Terraform-managed bastion (dev). No SSH keys: SSM port forwarding.
+# Usage: make db-tunnel DB_ENDPOINT=<aurora cluster endpoint> [LOCAL_PORT=5454]  -> localhost:$(LOCAL_PORT)
+LOCAL_PORT ?= 5454
+db-tunnel:
+	@test -n "$(DB_ENDPOINT)" || (echo "DB_ENDPOINT is required"; exit 1)
+	aws ssm start-session --region $(AWS_REGION) \
+		--target $$(terraform -chdir=$(TERRAFORM_DIR) output -raw bastion_instance_id) \
+		--document-name AWS-StartPortForwardingSessionToRemoteHost \
+		--parameters '{"host":["$(DB_ENDPOINT)"],"portNumber":["5432"],"localPortNumber":["$(LOCAL_PORT)"]}'
+
+# DB Tunneling (legacy, SSH over SSM)
 open-db-tunnel:
-	# Needs exported credentials for a matching LZ2 space
+	# Needs exported credentials for a matching LZA space
 	@echo "Running for ENV_NAME=$(ENV_NAME)\n"
 	@echo "Host Instance Id: $(BASTION_INSTANCE_ID) | $(BASTION_INSTANCE_ID_DEV) | $(DOMAIN)\n"
 	@echo "DB HOST URL: $(DB_HOST)\n"
@@ -338,4 +349,4 @@ open-db-tunnel:
 	rm ssh-keypair ssh-keypair.pub || true
 	ssh-keygen -t rsa -f ssh-keypair -N ''
 	aws ec2-instance-connect send-ssh-public-key --instance-id $(BASTION_INSTANCE_ID) --availability-zone ca-central-1b --instance-os-user ssm-user --ssh-public-key file://ssh-keypair.pub
-	ssh -i ssh-keypair ssm-user@$(BASTION_INSTANCE_ID) -L 5454:$(DB_HOST):5432 -o ProxyCommand="aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p'"
+	ssh -i ssh-keypair ssm-user@$(BASTION_INSTANCE_ID) -L $(LOCAL_PORT):$(DB_HOST):5432 -o ProxyCommand="aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p'"

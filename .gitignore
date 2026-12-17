@@ -24,3 +24,8 @@ yarn.build.json
 ssh-keypair*
 
 certs/*.pem
+
+# documentation images and diagram sources are kept in Confluence
+docs/images/
+docs/diagrams/
+docs/ASEA-vs-LZA.md

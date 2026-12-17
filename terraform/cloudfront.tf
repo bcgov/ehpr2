@@ -47,9 +47,14 @@ resource "aws_cloudfront_function" "request" {
 
 
 resource "aws_cloudfront_distribution" "app" {
-  comment = local.app_name
+  # LZA's Firewall Manager attaches its managed WAF web ACL after creation; do not detach it
+  lifecycle {
+    ignore_changes = [web_acl_id]
+  }
+
+  comment      = local.app_name
   http_version = "http2and3"
-  aliases = local.is_prod ?  ["ehpr.gov.bc.ca", "www.ehpr.gov.bc.ca"] : [var.domain]
+  aliases      = !local.has_domain ? [] : (local.is_prod ? ["ehpr.gov.bc.ca", "www.ehpr.gov.bc.ca"] : [var.domain])
 
   origin {
     domain_name = aws_s3_bucket.app.bucket_regional_domain_name
