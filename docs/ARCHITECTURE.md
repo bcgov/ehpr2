@@ -11,7 +11,6 @@ EHPR is a web application for health-care professionals to register their intere
 | `packages/common` | Shared TypeScript code and types used by web and API. |
 | `terraform/` | All AWS infrastructure for one environment. |
 | `terraform/ci-role/` | Separate Terraform root for the GitHub deploy role (applied by an administrator). |
-| `terraform/restore-lambda/` | Source of the one-off data restore Lambda. |
 | `.github/workflows/` | CI/CD pipelines (see [CICD.md](CICD.md)). |
 | `Makefile` | Build, deploy and local-development commands used by developers and by the pipelines. |
 

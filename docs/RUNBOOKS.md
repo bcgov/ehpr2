@@ -122,24 +122,19 @@ Replacing the cluster through Terraform needs deletion protection off and a fina
 
 ## 7. Move data between databases
 
-The database has no network route from a laptop, so database work runs inside the VPC. The one-off restore Lambda in `terraform/restore.tf` loads a plain SQL data file from S3.
+Data is copied with `pg_dump` and `pg_restore` over two SSM tunnels, one to the old database and one to the new one. The full procedure, including the old-account tunnel, is in LZA-MIGRATION section 12. In short:
 
-1. Dump the source (custom format), then convert it:
+1. Terminal 1 (old account credentials): `make open-db-tunnel ENV_NAME=<env> LOCAL_PORT=5455` (old database on `localhost:5455`).
+2. Terminal 2 (new account credentials): `make db-tunnel DB_ENDPOINT=<aurora endpoint> LOCAL_PORT=5454` (new database on `localhost:5454`).
+3. Terminal 3: dump the old database, then restore into the new one.
    ```bash
-   pg_dump -h <host> -U <user> -d ehpr --data-only --no-owner --no-privileges -T migrations -Fc -f ehpr-data.dump
-   pg_restore -l ehpr-data.dump | grep -v " migrations" > list.txt
-   pg_restore --data-only -L list.txt -f ehpr-data.sql ehpr-data.dump
+   pg_dump -h localhost -p 5455 -U <old user> -d ehpr --data-only --no-owner --no-privileges -T migrations -Fc -f ehpr-data.dump
+   psql "host=localhost port=5454 dbname=ehpr user=<new user> sslmode=require" -c 'TRUNCATE health_authorities, "user", mass_email_record, submission RESTART IDENTITY CASCADE'
+   pg_restore -h localhost -p 5454 -U <new user> -d ehpr --data-only --no-owner --single-transaction --exit-on-error ehpr-data.dump
    ```
-2. Build and create the Lambda: `terraform/restore-lambda/build.sh`, then `terraform -chdir=terraform apply -var 'domain=' -var enable_restore=true`.
-3. Stage and run:
-   ```bash
-   aws s3 cp ehpr-data.sql s3://ehpr-<env>-api-a6ec23/restore/ehpr-data.sql --sse AES256
-   aws lambda invoke --function-name ehpr-<env>-restore --payload '{"action":"counts"}' --cli-binary-format raw-in-base64-out out.json; cat out.json
-   aws lambda invoke --function-name ehpr-<env>-restore --payload '{"action":"restore","key":"restore/ehpr-data.sql","truncate":true}' --cli-binary-format raw-in-base64-out out.json; cat out.json
-   ```
-4. Clean up: delete the S3 object, `shred -u` every local copy of the dump and SQL, then `terraform apply` without `enable_restore` to remove the Lambda.
+4. Check row counts on both sides, then `shred -u ehpr-data.dump` and close the tunnels.
 
-The dumps contain personal information: keep them in a private directory, never commit them, and delete them afterwards. For reads and ad hoc queries the same approach works with a small Lambda; a laptop tunnel via the dev bastion also works (`make db-tunnel`, LZA-MIGRATION section 10).
+The dump contains personal information: keep it in a private directory, never commit it, and delete it afterwards. For ad hoc queries, connect DBeaver to the tunnel (`localhost:5454`).
 
 ## 8. Custom domain and certificate
 
@@ -220,4 +215,4 @@ Local settings use `http://localhost:3000/login` as the redirect URI and no data
 | Terraform provider download fails | `GODEBUG=http2client=0 terraform init` |
 | AWS CLI certificate errors | set `ca_bundle` in `~/.aws/config` (TLS-inspecting proxy) |
 | SSO session expired | `aws sso logout`, then `aws sso login --use-device-code` |
-| Open the dev database from a laptop | `make db-tunnel`, then connect to `localhost:5454`; see LZA-MIGRATION section 10 |
+| Open the dev database from a laptop | `make db-tunnel`, then connect to `localhost:5454` (change with `LOCAL_PORT=`); see LZA-MIGRATION section 10 |

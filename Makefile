@@ -329,13 +329,14 @@ migration-revert:
 # docker exec ehpr_api yarn typeorm migration:generate -n AddSubmissionEntity
 
 # DB tunnel through the Terraform-managed bastion (dev). No SSH keys: SSM port forwarding.
-# Usage: make db-tunnel DB_ENDPOINT=<aurora cluster endpoint>  -> localhost:5454
+# Usage: make db-tunnel DB_ENDPOINT=<aurora cluster endpoint> [LOCAL_PORT=5454]  -> localhost:$(LOCAL_PORT)
+LOCAL_PORT ?= 5454
 db-tunnel:
 	@test -n "$(DB_ENDPOINT)" || (echo "DB_ENDPOINT is required"; exit 1)
 	aws ssm start-session --region $(AWS_REGION) \
 		--target $$(terraform -chdir=$(TERRAFORM_DIR) output -raw bastion_instance_id) \
 		--document-name AWS-StartPortForwardingSessionToRemoteHost \
-		--parameters '{"host":["$(DB_ENDPOINT)"],"portNumber":["5432"],"localPortNumber":["5454"]}'
+		--parameters '{"host":["$(DB_ENDPOINT)"],"portNumber":["5432"],"localPortNumber":["$(LOCAL_PORT)"]}'
 
 # DB Tunneling (legacy, SSH over SSM)
 open-db-tunnel:
@@ -348,4 +349,4 @@ open-db-tunnel:
 	rm ssh-keypair ssh-keypair.pub || true
 	ssh-keygen -t rsa -f ssh-keypair -N ''
 	aws ec2-instance-connect send-ssh-public-key --instance-id $(BASTION_INSTANCE_ID) --availability-zone ca-central-1b --instance-os-user ssm-user --ssh-public-key file://ssh-keypair.pub
-	ssh -i ssh-keypair ssm-user@$(BASTION_INSTANCE_ID) -L 5454:$(DB_HOST):5432 -o ProxyCommand="aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p'"
+	ssh -i ssh-keypair ssm-user@$(BASTION_INSTANCE_ID) -L $(LOCAL_PORT):$(DB_HOST):5432 -o ProxyCommand="aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p'"

@@ -76,10 +76,6 @@ Each entry says what changed, what it does, and why it was needed in the LZA acc
 - **What:** A `t3.nano` Amazon Linux 2023 instance (AMI from the public SSM parameter, `ignore_changes = [ami]`) in the first sorted App subnet, created only when `target_env == "dev"`. It has an IAM role with `AmazonSSMManagedInstanceCore`, an instance profile, IMDSv2 required, and an encrypted gp3 root volume. Its own security group has no inbound rules and allows HTTPS outbound only (for the SSM endpoints). It also carries the LZA `App` security group. Outputs `bastion_instance_id`.
 - **Why:** Aurora is in the private Data subnets, so developers (for example with DBeaver) need a way in. Using SSM Session Manager port forwarding means no open ports, no SSH keys and no key rotation, and access is controlled by IAM and logged. Reusing the `App` security group, which already reaches the `Data` group on 5432 for the API Lambda, avoids editing an LZA-managed security group. A `make db-tunnel` target uses it. See section 10.
 
-#### `restore.tf` and `restore-lambda/` (new): one-off data restore
-- **What:** A Lambda `ehpr-<env>-restore` inside the VPC, created only with `-var enable_restore=true` (default `false`). `restore-lambda/` holds the handler, `package.json` and `build.sh`, which builds `restore.zip` (git-ignored) with the RDS CA bundle.
-- **Why:** The database has no network path from a laptop, so data is loaded from inside the VPC. See section 12.1. It is removed again after use.
-
 #### `ci-role/` (new)
 - **What:** A separate Terraform root defining the GitHub OIDC deploy role `ehpr-<env>-github-deploy`, its trust policy (repo and environment condition), its inline `deploy` permissions, and `import` blocks for the manually created dev role. It also grants the EC2 (instances and security groups) and IAM instance-profile permissions needed to manage `bastion.tf` (the EC2 actions are on `*` and could be tightened), and `secretsmanager:GetSecretValue`/`DescribeSecret` on `secret:/*/<env>/*` so Terraform can read the secrets.
 - **Why:** The pipeline needs a role to assume before it can run Terraform. That role cannot be created by the same pipeline, so it is managed separately and applied by an administrator. Keeping it as code makes permission changes reviewable. See section 5.
@@ -218,7 +214,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/v1/registrants  # 403 without 
 
 ```bash
 aws sso login --profile <profile> --use-device-code && export AWS_PROFILE=<profile>
-make db-tunnel DB_ENDPOINT=<aurora cluster endpoint>   # forwards localhost:5454
+make db-tunnel DB_ENDPOINT=<aurora cluster endpoint>   # forwards localhost:5454 (LOCAL_PORT=<port> to change)
 ```
 
 Then connect DBeaver (PostgreSQL) to `localhost:5454` with the DB user and password, and `ssl=true`, `sslmode=require`. The role that applies this needs the EC2 and instance-profile permissions in `terraform/ci-role`; re-apply that config first.
@@ -227,7 +223,7 @@ Then connect DBeaver (PostgreSQL) to `localhost:5454` with the DB user and passw
 
 The LZA configures Session Manager preferences to write encrypted logs to CloudWatch and the central S3 bucket. The bastion role therefore carries the LZA-managed policies `AWSAccelerator-SessionManagerLogging` and `AWSAccelerator-Default-SSM-S3-Policy` (the same ones the platform's `EC2-Default-SSM-AD-Role` carries), attached in `terraform/bastion.tf`. The deploy role needs `iam:GetPolicy` and `iam:GetPolicyVersion` on `AWSAccelerator-*` policies (`ReadLzaPolicies` in `terraform/ci-role`).
 
-`session-manager-plugin` must be installed locally (`sudo dpkg -i session-manager-plugin.deb`) for `make db-tunnel`. For loading data see section 12.1, which runs inside the VPC and needs no tunnel.
+`session-manager-plugin` must be installed locally (`sudo dpkg -i session-manager-plugin.deb`) for `make db-tunnel`. For moving data between databases through tunnels see section 12.
 
 ## 11. Parity with the previous (ASEA) environment
 
@@ -252,41 +248,51 @@ The live dev environment in the old account was compared with the new LZA dev ac
 
 ## 12. Migrating data from the old database
 
-The new database starts empty apart from the schema TypeORM creates at Lambda start (and the seeded `health_authorities`). The old dev database is a PostgreSQL 15 cluster, so a data-only dump restores into the same major version.
+The new database starts empty apart from the schema TypeORM creates at Lambda start (and the seeded `health_authorities`). The old dev database is a PostgreSQL 15 cluster, so a data-only dump restores into the same major version. Dev contained 4 data tables (`health_authorities`, `user`, `mass_email_record`, `submission`), well under 1 MB.
+
+The data moves from a laptop through two SSM tunnels, one per account, using the bastion in each. Both tunnels listen on different local ports so they can run side by side.
+
+### 12.1 Prerequisites
+- AWS CLI, `session-manager-plugin`, and `pg_dump`/`pg_restore`/`psql` (version 15 or later).
+- Credentials for the **old** account and for the **new** (LZA) account. Use a separate terminal and `AWS_PROFILE` for each; do not mix them in one shell.
+- The old database host (`DB_HOST_<ENV>`), the old bastion instance ID (`BASTION_INSTANCE_ID_<ENV>`), the new Aurora cluster endpoint, and a user and password for each database.
+- The API has started once against the new database, so TypeORM has created the schema.
+
+### 12.2 Procedure
 
 ```bash
-# dump (old account), data only; schema and migration history come from the new DB
-pg_dump -h <host> -p <port> -U <user> -d ehpr --data-only --no-owner --no-privileges -T migrations -Fc -f ehpr-data.dump
+# Terminal 1: old account. Old database on localhost:5455
+aws sso login --profile <old profile> --use-device-code && export AWS_PROFILE=<old profile>
+make open-db-tunnel ENV_NAME=dev LOCAL_PORT=5455
+
+# Terminal 2: new account. New database on localhost:5454
+aws sso login --profile <new profile> --use-device-code && export AWS_PROFILE=<new profile>
+make db-tunnel DB_ENDPOINT=<aurora cluster endpoint> LOCAL_PORT=5454
+
+# Terminal 3: dump the old database (data only; schema and migration history come from the new DB)
+pg_dump -h localhost -p 5455 -U <old user> -d ehpr --data-only --no-owner --no-privileges -T migrations -Fc -f ehpr-data.dump
+
+# Empty the new tables (health_authorities is seeded by a migration and would give duplicate keys)
+psql "host=localhost port=5454 dbname=ehpr user=<new user> sslmode=require" \
+  -c 'TRUNCATE health_authorities, "user", mass_email_record, submission RESTART IDENTITY CASCADE'
+
+# Restore in one transaction; any error rolls everything back
+pg_restore -h localhost -p 5454 -U <new user> -d ehpr --data-only --no-owner --single-transaction --exit-on-error ehpr-data.dump
 ```
 
-Dev contained 4 data tables (`health_authorities`, `user`, `mass_email_record`, `submission`), well under 1 MB. The dump holds personal information: keep it in a private directory, never commit it, stage it only in an encrypted bucket, and delete it afterwards. If `health_authorities` is already seeded by a migration, exclude or truncate it before restoring to avoid duplicate-key errors. The restore step is pending a network path into the new database (section 10).
+`open-db-tunnel` needs the `BASTION_INSTANCE_ID_*` and `DB_HOST_*` variables for the chosen `ENV_NAME` (see the top of the `Makefile`).
 
-### 12.1 Restoring through the one-off Lambda
-
-The database is private, so the restore runs inside the VPC. `terraform/restore.tf` defines a Lambda `ehpr-<env>-restore`, off by default (`enable_restore = false`). It reads a plain SQL data file from S3, connects with a verified TLS connection, and loads it in one transaction (rolled back on any error). It refuses a non-empty target unless `truncate` is true.
-
-```bash
-# 1. convert the custom-format dump to plain SQL (drops the migrations table)
-pg_restore -l ehpr-data.dump | grep -v " migrations" > list.txt
-pg_restore --data-only -L list.txt -f ehpr-data.sql ehpr-data.dump
-
-# 2. build and create the Lambda
-terraform/restore-lambda/build.sh
-terraform -chdir=terraform apply -var 'domain=' -var enable_restore=true
-
-# 3. stage the file, check, restore
-aws s3 cp ehpr-data.sql s3://ehpr-dev-api-<project>/restore/ehpr-data.sql --sse AES256
-aws lambda invoke --function-name ehpr-dev-restore --payload '{"action":"counts"}' --cli-binary-format raw-in-base64-out out.json; cat out.json
-aws lambda invoke --function-name ehpr-dev-restore --payload '{"action":"restore","key":"restore/ehpr-data.sql","truncate":true}' --cli-binary-format raw-in-base64-out out.json; cat out.json
-
-# 4. clean up: delete the S3 object and the local SQL, then remove the Lambda
-aws s3 rm s3://ehpr-dev-api-<project>/restore/ehpr-data.sql
-terraform -chdir=terraform apply -var 'domain='
-```
-
-Notes: the handler skips the psql-only `\restrict`/`\unrestrict` lines and `SET transaction_timeout` that a PostgreSQL 17 `pg_restore` writes, because the server is 15. Sequences are set by the dump (`health_authorities_id_seq`).
-
-Dev was restored on 2026-12-14 (8 health authorities, 22 users, 28 mass email records, 18 submissions, matching the dump). The Lambda, staged object and local SQL were then removed.
+### 12.3 Verify and clean up
+1. Compare row counts on both sides:
+   ```sql
+   SELECT 'health_authorities', count(*) FROM health_authorities
+   UNION ALL SELECT 'user', count(*) FROM "user"
+   UNION ALL SELECT 'mass_email_record', count(*) FROM mass_email_record
+   UNION ALL SELECT 'submission', count(*) FROM submission;
+   ```
+   Run it against `localhost:5455` (old) and `localhost:5454` (new); the numbers must match.
+2. Close both tunnels with Ctrl+C.
+3. `shred -u ehpr-data.dump`. The dump holds personal information: keep it in a private directory, never commit it, and do not copy it to shared storage.
 
 ## 13. Security scanning (OWASP ZAP)
 

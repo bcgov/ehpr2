@@ -24,9 +24,6 @@ yarn.build.json
 ssh-keypair*
 
 certs/*.pem
-# one-off restore Lambda build output
-terraform/restore-lambda/restore.zip
-terraform/restore-lambda/build
 
 # documentation images and diagram sources are kept in Confluence
 docs/images/
